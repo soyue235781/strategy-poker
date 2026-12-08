@@ -61,6 +61,39 @@
   let homeError = '';
   let lastRoundKey = '';
   let animatedRound = 0;
+  // Deal animation clocks. Keys identify "new cards appeared"; start times let a re-render
+  // in the middle of an animation continue it (negative animation-delay) instead of restarting.
+  const anim = { handKey: '', handStart: 0, commKey: '', commStart: 0 };
+  const DEAL = { HAND_STAGGER: 0.06, HAND_DUR: 0.6, COMM_STAGGER: 0.2, COMM_DUR: 0.75 };
+
+  /** Mark a card to play the deal-from-deck + flip animation, if it is still running. */
+  function dealAnim(el, start, delay, dur) {
+    if (!start) return;
+    const t = (performance.now() - start) / 1000;
+    if (t >= delay + dur) return;
+    const d = (delay - t).toFixed(3) + 's';
+    el.classList.add('dealing');
+    el.style.animationDelay = d; el.style.animationDuration = dur + 's';
+    const cover = CardView.back();
+    cover.classList.add('cover');
+    cover.style.animationDelay = d; cover.style.animationDuration = dur + 's';
+    el.append(cover);
+    el.addEventListener('animationend', (e) => { if (e.target === el) { el.classList.remove('dealing'); cover.remove(); } });
+  }
+
+  /** After the DOM is in place: point every dealing card's start offset at the deck pile. */
+  function positionDeals() {
+    const deck = document.querySelector('.deck .card');
+    if (!deck) return;
+    const d = deck.getBoundingClientRect();
+    document.querySelectorAll('.card.dealing').forEach((el) => {
+      el.style.animationName = 'none'; // measure the resting position, not a transformed one
+      const r = el.getBoundingClientRect();
+      el.style.animationName = '';
+      el.style.setProperty('--fx', Math.round(d.left - r.left) + 'px');
+      el.style.setProperty('--fy', Math.round(d.top - r.top) + 'px');
+    });
+  }
   let nickDraft = store.get('localStorage', 'sp_nick') || '';
   let codeDraft = new URLSearchParams(location.search).get('room') || '';
 
@@ -281,9 +314,27 @@
     else { for (let i = 0; i < 2; i++) myRow.append(selected[i] ? CardView.create(handById.get(selected[i])) : CardView.slot()); }
     if (animate) [...oppRow.children, ...myRow.children].forEach((c, i) => { c.classList.add('flip'); c.style.animationDelay = i * 0.12 + 's'; });
 
+    // New hand (game start / rematch) and new community cards trigger deal animations.
+    const now = performance.now();
+    if (g.round === 1 && g.history.length === 0 && g.hand.length === C.RULES.NORMAL_PER_PLAYER + 2) {
+      const hk = g.hand.map((c) => c.id).sort().join();
+      if (hk !== anim.handKey) { anim.handKey = hk; anim.handStart = now; }
+    }
+    const commKey = g.community.map((c) => c.id).join();
+    if (commKey && commKey !== anim.commKey) {
+      anim.commKey = commKey;
+      const handEnd = anim.handStart + (DEAL.HAND_STAGGER * (C.RULES.NORMAL_PER_PLAYER + 1) + DEAL.HAND_DUR) * 1000;
+      anim.commStart = Math.max(now, handEnd - 300); // community follows the hand deal
+    }
     const commRow = h('div', { class: 'cards-row' }, g.community.map((c, i) => {
-      const e = CardView.create(c); e.classList.add('deal'); e.style.animationDelay = i * 0.08 + 's'; return e;
+      const e = CardView.create(c);
+      dealAnim(e, anim.commStart, i * DEAL.COMM_STAGGER, DEAL.COMM_DUR);
+      return e;
     }));
+    const remaining = (g.totalRounds - g.round) * C.RULES.COMMUNITY_PER_ROUND; // not yet revealed
+    const deck = h('div', { class: 'deck' + (remaining ? '' : ' empty'), title: '공용 덱' },
+      h('div', { class: 'deck-stack' }, CardView.back()),
+      h('div', { class: 'deck-count', text: `덱 ${remaining}` }));
 
     let status;
     if (inResult) {
@@ -304,20 +355,21 @@
         h('div', { class: 'round', text: `ROUND ${g.round} / ${g.totalRounds}` }),
         h('div', { class: 'score', text: `${g.scores.me} : ${g.scores.opponent}` })),
       h('div', { class: 'area' }, h('div', { class: 'label', text: `${opp.nickname}의 제출` }), oppRow, last && evalBlock(last.opponent.eval)),
-      h('div', { class: 'area' }, h('div', { class: 'label', text: '공용 카드' }), commRow),
+      h('div', { class: 'area' }, h('div', { class: 'label', text: '공용 카드' }), h('div', { class: 'comm-line' }, deck, commRow)),
       h('div', { class: 'area' }, h('div', { class: 'label', text: '나의 제출' }), myRow, last && evalBlock(last.me.eval)),
       status, actions);
 
     // ----- hand
     const handEl = h('div', { class: 'hand-cards' });
     const visible = sortHand(g.hand.filter((c) => !(g.mySubmission && g.mySubmission.includes(c.id))));
-    for (const c of visible) {
-      const sel = selected.includes(c.id);
-      handEl.append(CardView.create(c, {
-        selected: sel, dim: !canSelect,
+    visible.forEach((c, i) => {
+      const e = CardView.create(c, {
+        selected: selected.includes(c.id), dim: !canSelect,
         onclick: canSelect ? () => toggle(c.id, g) : null,
-      }));
-    }
+      });
+      dealAnim(e, anim.handStart, i * DEAL.HAND_STAGGER, DEAL.HAND_DUR);
+      handEl.append(e);
+    });
     const hand = h('div', { class: 'hand-panel' },
       h('div', { class: 'hand-head' },
         h('b', { text: `내 카드 (${visible.length}장)` }),
@@ -395,6 +447,7 @@
     else if (!view.game) { screen = renderLobby(view); }
     else { screen = renderGame(view); }
     $app.replaceChildren(screen);
+    positionDeals();
     const finalOpen = view && view.game && view.game.state === 'GAME_OVER' && showFinal;
     if (finalOpen) finalModal(view);
     else if (modal.dataset.final === '1') { modal.classList.add('hidden'); modal.dataset.final = ''; }
