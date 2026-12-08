@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Strategy Poker</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div id="conn" class="conn hidden">연결이 끊어졌습니다. 재연결 중…</div>
+  <div id="app"></div>
+  <div id="toast" class="toast hidden"></div>
+  <div id="modal" class="modal hidden"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/shared/constants.js"></script>
+  <script src="/shared/cards.js"></script>
+  <script src="/shared/specialCards.js"></script>
+  <script src="/shared/pokerEvaluator.js"></script>
+  <script src="/assets/cards/cardMap.js"></script>
+  <script src="/js/cardView.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

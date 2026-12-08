@@ -1,0 +1,432 @@
+/* Strategy Poker client. UI + network only; all authoritative logic lives on the server. */
+(function () {
+  'use strict';
+  const { constants: C, cards: K, pokerEvaluator: E } = window.SP;
+  const GAME_NAME = 'STRATEGY POKER'; // working title — change here
+  const $app = document.getElementById('app');
+
+  // ---------- helpers ----------
+  function h(tag, props, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v == null || v === false) continue;
+      if (k === 'class') e.className = v;
+      else if (k === 'text') e.textContent = v;
+      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else if (k === 'disabled') e.disabled = true;
+      else e.setAttribute(k, v === true ? '' : v);
+    }
+    for (const kid of kids.flat(Infinity)) {
+      if (kid == null || kid === false) continue;
+      e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+    }
+    return e;
+  }
+  const store = {
+    get(area, k) { try { return window[area].getItem(k); } catch (e) { return null; } },
+    set(area, k, v) { try { window[area].setItem(k, v); } catch (e) { /* ignore */ } },
+    del(area, k) { try { window[area].removeItem(k); } catch (e) { /* ignore */ } },
+  };
+  let toastTimer;
+  function toast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg; t.classList.remove('hidden');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('hidden'), 3200);
+  }
+  const ERR = {
+    BAD_NICKNAME: '닉네임은 1~12자로 입력하세요.', ROOM_NOT_FOUND: '방을 찾을 수 없습니다.', ROOM_FULL: '방이 가득 찼습니다.',
+    GAME_IN_PROGRESS: '이미 게임이 진행 중입니다.', NOT_READY: '양측 모두 준비해야 합니다.', NOT_HOST: '방장만 시작할 수 있습니다.',
+    NEED_OPPONENT: '상대방을 기다리는 중입니다.', ALREADY_SUBMITTED: '이미 제출했습니다.', CARD_NOT_OWNED: '보유하지 않은 카드입니다.',
+    BAD_SUBMISSION: '카드 2장을 정확히 선택하세요.', BAD_PHASE: '지금은 할 수 없는 행동입니다.', SESSION_INVALID: '세션이 만료되었습니다.',
+    RATE_LIMIT: '요청이 너무 많습니다. 잠시 후 다시 시도하세요.', ALREADY_IN_ROOM: '이미 방에 입장해 있습니다.',
+  };
+  const errText = (r) => ERR[r && r.error] || (r && r.message) || '오류가 발생했습니다.';
+  const handName = (e) => e.nameKo;
+  const cardText = (c) => `${C.SUIT_SYMBOL[c.suit]}${K.rankLabel(c.rank)}`;
+  // Render a resolved (post Joker/Mirror) card with art matching the *target* card.
+  const resolvedCard = (rc, o = {}) => {
+    const badge = rc.origin === 'joker' ? '조커' : rc.origin === 'mirror' ? '미러' : null;
+    return CardView.create({ id: K.normalId(rc.suit, rc.rank), type: 'normal', suit: rc.suit, rank: rc.rank }, Object.assign({ badge }, o));
+  };
+
+  // ---------- state ----------
+  let socket;
+  let session = null; // {code, token} (sessionStorage => per tab, survives refresh)
+  try { session = JSON.parse(store.get('sessionStorage', 'sp_session')); } catch (e) { session = null; }
+  let view = null;
+  let selected = [];
+  let sortMode = 'rank';
+  let sideTab = 'history';
+  let showFinal = false;
+  let homeError = '';
+  let lastRoundKey = '';
+  let animatedRound = 0;
+  let nickDraft = store.get('localStorage', 'sp_nick') || '';
+  let codeDraft = new URLSearchParams(location.search).get('room') || '';
+
+  const call = (ev, payload) => new Promise((res) => socket.emit(ev, payload || {}, res));
+  function saveSession(s) { session = s; if (s) store.set('sessionStorage', 'sp_session', JSON.stringify(s)); else store.del('sessionStorage', 'sp_session'); }
+  function leaveLocal(msg) {
+    saveSession(null); view = null; selected = []; showFinal = false; homeError = msg || '';
+    history.replaceState(null, '', location.pathname);
+    render();
+  }
+
+  // ---------- modals ----------
+  function openModal(title, body) {
+    const m = document.getElementById('modal');
+    m.replaceChildren(h('div', { class: 'modal-box' }, h('h2', { text: title }), body,
+      h('div', { class: 'modal-actions' }, h('button', { text: '닫기', onclick: closeModal }))));
+    m.classList.remove('hidden');
+    m.dataset.final = '';
+    m.onclick = (e) => { if (e.target === m) closeModal(); };
+  }
+  function closeModal() { document.getElementById('modal').classList.add('hidden'); }
+  function showRules() {
+    const li = (...t) => h('li', null, ...t);
+    openModal('게임 규칙', h('div', null,
+      h('ul', null,
+        li('총 56장: 일반 52장 + 조커 2장 + 미러 2장. 각 플레이어는 일반 12장 + 조커 1 + 미러 1 = 14장을 받고, 남은 일반 28장이 공용 덱입니다.'),
+        li('매 라운드 공용 카드 4장이 공개되고, 각자 개인 카드 2장을 비공개로 제출합니다. 제출 후에는 변경할 수 없습니다.'),
+        li('양측이 모두 제출하면 동시에 공개되고, 공용 4장 + 개인 2장 중 최적의 5장으로 족보를 겨룹니다.'),
+        li('라운드 승리 1점, 패배/무승부 0점. 베팅·칩은 없습니다. 사용한 카드는 이후 라운드에 다시 쓸 수 없습니다.'),
+        li('조커: 가장 높은 족보를 만드는 일반 카드(52종 중 하나)로 자동 변환됩니다.'),
+        li('미러: 함께 제출한 나머지 개인 카드 1장의 숫자·문양을 복제합니다. 조커와 함께 내면 조커의 변환 결과를 복제합니다.'),
+        li('최대 7라운드. 점수 차이가 남은 라운드 수보다 커지면 즉시 종료됩니다. 최종 점수가 같으면 무승부입니다.'),
+        li('동일 족보는 숫자와 키커로 비교하며, 문양 우열은 없습니다. 모두 같으면 무승부입니다.')),
+      h('p', { class: 'note', text: '※ 서버가 재시작되면 진행 중인 게임은 사라집니다.' })));
+  }
+  function handTable(activeCategory) {
+    return h('ul', { class: 'rank-list' }, C.HAND_RANKS.map((r, i) =>
+      h('li', { class: r.category === activeCategory ? 'active' : '' },
+        h('span', { class: 'n', text: i + 1 }),
+        h('div', null, h('div', { text: `${r.nameKo} (${r.name})` }), h('div', { class: 'd', text: r.desc })))));
+  }
+  const showHands = () => openModal('족보 순위', handTable(-1));
+
+  // ---------- home ----------
+  function renderHome() {
+    const err = h('div', { class: 'err', id: 'home-err', text: homeError });
+    const nick = h('input', { placeholder: '닉네임 (1~12자)', maxlength: 24, value: nickDraft, 'aria-label': '닉네임' });
+    const code = h('input', { placeholder: '방 코드 6자리', maxlength: 6, value: codeDraft, 'aria-label': '방 코드', style: 'text-transform:uppercase;letter-spacing:.2em;text-align:center' });
+    nick.addEventListener('input', () => { nickDraft = nick.value; store.set('localStorage', 'sp_nick', nickDraft); });
+    code.addEventListener('input', () => { codeDraft = code.value; });
+    const setErr = (m) => { err.textContent = m || ''; homeError = m || ''; };
+    async function enter(ev, payload) {
+      setErr('');
+      const r = await call(ev, payload);
+      if (!r.ok) return setErr(errText(r));
+      saveSession({ code: r.code, token: r.token });
+      history.replaceState(null, '', location.pathname);
+    }
+    return h('div', { class: 'center-screen' }, h('div', { class: 'card-panel stack' },
+      h('div', { class: 'logo' }, h('div', { class: 'mark', text: GAME_NAME }), h('div', { class: 'sub', text: '2-PLAYER STRATEGY CARD GAME' }), h('div', { class: 'suits', text: '♠ ♥ ♦ ♣' })),
+      nick,
+      h('button', { class: 'primary', text: '방 만들기', onclick: () => enter('room:create', { nickname: nick.value }) }),
+      h('div', { class: 'divider', text: '또는' }),
+      code,
+      h('button', { text: '방 코드로 입장', onclick: () => enter('room:join', { nickname: nick.value, code: code.value }) }),
+      err,
+      h('div', { class: 'row' }, h('button', { class: 'ghost', text: '게임 규칙', onclick: showRules }), h('button', { class: 'ghost', text: '전체 족보', onclick: showHands }))));
+  }
+
+  // ---------- lobby ----------
+  async function copy(text, okMsg) {
+    try { await navigator.clipboard.writeText(text); toast(okMsg); } catch (e) {
+      const t = h('input', { value: text }); document.body.append(t); t.select();
+      try { document.execCommand('copy'); toast(okMsg); } catch (e2) { toast('복사하지 못했습니다: ' + text); }
+      t.remove();
+    }
+  }
+  function renderLobby(v) {
+    const me = v.players[v.you];
+    const isHost = me.isHost;
+    const both = v.players.length === 2;
+    const link = `${location.origin}/?room=${v.code}`;
+    const rows = [0, 1].map((i) => {
+      const p = v.players[i];
+      if (!p) return h('div', { class: 'player-row' }, h('span', { class: 'dot' }), h('span', { class: 'name note', text: '상대방을 기다리는 중…' }));
+      return h('div', { class: 'player-row' }, h('span', { class: 'dot ' + (p.connected ? 'on' : 'off') }),
+        h('span', { class: 'name', text: p.nickname + (i === v.you ? ' (나)' : '') }),
+        p.isHost && h('span', { class: 'tag host', text: '방장' }),
+        h('span', { class: 'tag', text: p.connected ? '접속 중' : '접속 끊김' }),
+        h('span', { class: 'tag' + (p.ready ? ' ok' : ''), text: p.ready ? '준비 완료' : '대기' }));
+    });
+    const notice = v.notice && h('div', { class: 'notice', text: '상대방이 방을 나갔습니다. 새 상대를 기다리거나 방을 나갈 수 있습니다.' });
+    return h('div', { class: 'center-screen' }, h('div', { class: 'card-panel stack' },
+      h('div', { class: 'logo' }, h('div', { class: 'mark', text: '대기실' })),
+      h('div', { class: 'code-box', text: v.code }),
+      h('div', { class: 'row' }, h('button', { text: '방 코드 복사', onclick: () => copy(v.code, '방 코드를 복사했습니다.') }), h('button', { text: '초대 링크 복사', onclick: () => copy(link, '초대 링크를 복사했습니다.') })),
+      notice, ...rows,
+      h('div', { class: 'row' },
+        h('button', { class: me.ready ? '' : 'primary', text: me.ready ? '준비 취소' : '준비', onclick: async () => { const r = await call('room:ready', { ready: !me.ready }); if (!r.ok) toast(errText(r)); } }),
+        isHost && h('button', { class: 'primary', text: '게임 시작', disabled: !(both && v.players.every((p) => p.ready)), onclick: async () => { const r = await call('room:start'); if (!r.ok) toast(errText(r)); } })),
+      !isHost && both && h('div', { class: 'note', text: '양측이 준비되면 방장이 게임을 시작합니다.' }),
+      h('button', { class: 'ghost', text: '방 나가기', onclick: leaveRoom })));
+  }
+  async function leaveRoom() { await call('room:leave'); leaveLocal(); }
+
+  // ---------- game ----------
+  const SUIT_ORDER = { S: 0, H: 1, D: 2, C: 3 };
+  function sortHand(hand) {
+    const sp = hand.filter((c) => c.type !== 'normal').sort((a, b) => a.id.localeCompare(b.id));
+    const n = hand.filter((c) => c.type === 'normal');
+    n.sort(sortMode === 'rank' ? (a, b) => b.rank - a.rank || SUIT_ORDER[a.suit] - SUIT_ORDER[b.suit] : (a, b) => SUIT_ORDER[a.suit] - SUIT_ORDER[b.suit] || b.rank - a.rank);
+    return sp.concat(n);
+  }
+
+  function evalBlock(ev) {
+    return h('div', { class: 'eval-block' }, h('div', { class: 'hn', text: `${handName(ev)} (${ev.order}/${ev.total})` }),
+      h('div', { class: 'cards-row' }, ev.cards.map((rc) => resolvedCard(rc, { small: true }))));
+  }
+
+  function previewPanel(g, mine) {
+    const box = h('div', null, h('h3', { text: g.mySubmission ? '제출한 카드의 족보' : '예상 족보' }));
+    let cards = null;
+    if (g.mySubmission) cards = g.mySubmission.map((id) => g.hand.find((c) => c.id === id)).filter(Boolean);
+    else if (selected.length === 2) cards = selected.map((id) => g.hand.find((c) => c.id === id));
+    let active = -1;
+    if (cards && cards.length === 2 && g.community.length) {
+      const res = E.evaluateSubmission(cards, g.community);
+      active = res.category;
+      box.append(h('div', { class: 'preview-name', text: res.nameKo }),
+        h('div', { class: 'note', text: `전체 ${res.total}개 중 ${res.order}위` }),
+        h('div', { class: 'sub-label', text: '족보를 구성하는 5장' }),
+        h('div', { class: 'preview-cards' }, res.cards.map((rc) => resolvedCard(rc, { small: true }))));
+      const t = res.transforms;
+      if (t.joker) box.append(h('div', { class: 'trans', text: t.joker.used ? `조커 → ${cardText(t.joker.as)} (자동 변환)` : '조커: 족보에 사용되지 않음' }));
+      if (t.mirror) box.append(h('div', { class: 'trans', text: t.mirror.used ? `미러 → ${cardText(t.mirror.as)} 복제` : '미러: 족보에 사용되지 않음' }));
+      box.append(h('div', { class: 'sub-label', text: '사용되지 않는 카드' }),
+        h('div', { class: 'preview-cards' }, res.unused.map((rc) => resolvedCard(rc, { small: true, dim: true }))));
+    } else {
+      box.append(h('p', { class: 'note', text: '개인 카드 2장을 선택하면 현재 공용 카드와 조합한 예상 족보가 표시됩니다.' }));
+    }
+    box.append(h('h3', { text: '족보 순위표' }), handTable(active));
+    return box;
+  }
+
+  function trackerPanel(g) {
+    const used = new Set(); const usedSp = new Set();
+    for (const rec of g.history) {
+      rec.community.forEach((c) => used.add(c.id));
+      for (const side of [rec.me, rec.opponent]) side.cards.forEach((c) => (c.type === 'normal' ? used : usedSp).add(c.id));
+    }
+    const resultPhase = g.state === 'ROUND_RESULT' || g.state === 'GAME_OVER';
+    const current = new Set(resultPhase ? [] : g.community.map((c) => c.id));
+    const mine = new Set(g.hand.map((c) => c.id));
+    const cls = (id) => (used.has(id) || usedSp.has(id) ? 'used' : current.has(id) ? 'current' : mine.has(id) ? 'mine' : '');
+    const grid = h('div', { class: 'tracker' });
+    for (const suit of C.SUITS) for (let i = C.RANKS.length - 1; i >= 0; i--) {
+      const c = { id: K.normalId(suit, C.RANKS[i]), suit, rank: C.RANKS[i] };
+      grid.append(h('div', { class: `tcell ${suit === 'H' || suit === 'D' ? 'red' : ''} ${cls(c.id)}`, title: c.id, text: `${C.SUIT_SYMBOL[suit]}${K.rankLabel(c.rank)}` }));
+    }
+    const sp = h('div', { class: 'tracker-sp' }, K.createSpecialCards().map((c) =>
+      h('div', { class: `tcell ${cls(c.id)}`, text: c.type === 'joker' ? `조커 ${c.id.slice(-1)}` : `미러 ${c.id.slice(-1)}` })));
+    const lg = (color, t) => h('div', null, h('i', { style: `background:${color}` }), t);
+    return h('div', null, grid, sp, h('div', { class: 'legend' },
+      lg('rgba(108,140,255,.4)', '내가 보유'), lg('rgba(212,175,106,.5)', '현재 라운드 공용 카드'), lg('#0003', '사용됨 (공개 기록)'), lg('var(--bg2)', '미공개 (상대 패 / 미래 공용 덱 여부는 알 수 없음)')));
+  }
+
+  function historyPanel(g) {
+    if (!g.history.length) return h('p', { class: 'note', text: '아직 진행된 라운드가 없습니다.' });
+    const label = { win: '승리', loss: '패배', draw: '무승부' };
+    return h('div', null, g.history.slice().reverse().map((rec) =>
+      h('div', { class: 'hist' },
+        h('div', { class: 'hh' }, h('span', { text: `Round ${rec.round}` }), h('span', { class: rec.outcome, text: label[rec.outcome] })),
+        h('div', { class: 't', text: '공용 카드' }),
+        h('div', { class: 'mini' }, rec.community.map((c) => CardView.create(c, { small: true }))),
+        h('div', { class: 't' }, '내 카드: ', h('b', { text: handName(rec.me.eval) })),
+        h('div', { class: 'mini' }, rec.me.cards.map((c) => CardView.create(c, { small: true }))),
+        h('div', { class: 't' }, '상대 카드: ', h('b', { text: handName(rec.opponent.eval) })),
+        h('div', { class: 'mini' }, rec.opponent.cards.map((c) => CardView.create(c, { small: true }))))));
+  }
+
+  function renderGame(v) {
+    const g = v.game;
+    const me = v.players[v.you];
+    const opp = v.players[1 - v.you] || { nickname: '상대', connected: false };
+    const inResult = g.state === 'ROUND_RESULT' || g.state === 'GAME_OVER';
+    const last = inResult ? g.history[g.history.length - 1] : null;
+    const submitted = !!g.mySubmission;
+    const canSelect = !inResult && !submitted;
+    const handById = new Map(g.hand.map((c) => [c.id, c]));
+    const key = g.round + ':' + g.state;
+    const animate = inResult && animatedRound !== g.round;
+    if (animate) animatedRound = g.round;
+    if (key !== lastRoundKey) { lastRoundKey = key; }
+
+    // ----- top bar (opponent)
+    const o = g.opponent;
+    const top = h('div', { class: 'topbar' },
+      h('span', { class: 'dot ' + (opp.connected ? 'on' : 'off') }),
+      h('span', { class: 'who', text: `${opp.nickname}` }),
+      !opp.connected && h('span', { class: 'chip gone', style: 'text-decoration:none', text: '접속 끊김 (재접속 대기)' }),
+      h('span', { class: 'stat' }, '승점 ', h('b', { text: g.scores.opponent })),
+      h('span', { class: 'stat' }, '남은 카드 ', h('b', { text: o.cardsLeft })),
+      h('span', { class: 'chip ' + (o.hasJoker ? 'have' : 'gone'), text: '조커 ' + (o.hasJoker ? '보유' : '소진') }),
+      h('span', { class: 'chip ' + (o.hasMirror ? 'have' : 'gone'), text: '미러 ' + (o.hasMirror ? '보유' : '소진') }),
+      h('span', { class: 'chip ' + (o.submitted || inResult ? 'ok' : 'wait'), text: o.submitted || inResult ? '제출 완료' : '선택 중' }),
+      h('span', { class: 'spacer' }),
+      h('button', { class: 'ghost small', text: '규칙', onclick: showRules }),
+      h('button', { class: 'ghost small', text: '방 나가기', onclick: () => { if (confirm('방을 나가면 진행 중인 게임이 종료됩니다. 나갈까요?')) leaveRoom(); } }));
+
+    // ----- center
+    const oppRow = h('div', { class: 'cards-row' });
+    if (last) last.opponent.cards.forEach((c) => oppRow.append(CardView.create(c, animate ? { } : {})));
+    else if (o.submitted) { oppRow.append(CardView.back(), CardView.back()); }
+    else { oppRow.append(CardView.slot(), CardView.slot()); }
+    const myRow = h('div', { class: 'cards-row' });
+    if (last) last.me.cards.forEach((c) => myRow.append(CardView.create(c)));
+    else if (submitted) g.mySubmission.forEach((id) => myRow.append(CardView.create(handById.get(id))));
+    else { for (let i = 0; i < 2; i++) myRow.append(selected[i] ? CardView.create(handById.get(selected[i])) : CardView.slot()); }
+    if (animate) [...oppRow.children, ...myRow.children].forEach((c, i) => { c.classList.add('flip'); c.style.animationDelay = i * 0.12 + 's'; });
+
+    const commRow = h('div', { class: 'cards-row' }, g.community.map((c, i) => {
+      const e = CardView.create(c); e.classList.add('deal'); e.style.animationDelay = i * 0.08 + 's'; return e;
+    }));
+
+    let status;
+    if (inResult) {
+      const label = { win: '승리!', loss: '패배', draw: '무승부' }[last.outcome];
+      status = h('div', { class: 'banner ' + last.outcome, text: label });
+    } else if (submitted) status = h('div', { class: 'note', text: '상대방의 제출을 기다리는 중…' });
+    else status = h('div', { class: 'note', text: '개인 카드 2장을 선택하고 제출하세요.' });
+
+    const actions = [];
+    if (g.state === 'ROUND_RESULT') {
+      actions.push(h('button', { class: 'primary', disabled: g.nextReady.me, text: g.nextReady.me ? '상대방 대기 중…' : '다음 라운드', onclick: async () => { const r = await call('game:next'); if (!r.ok) toast(errText(r)); } }));
+    } else if (g.state === 'GAME_OVER') {
+      actions.push(h('button', { class: 'primary', text: '최종 결과 보기', onclick: () => { showFinal = true; render(); } }));
+    }
+
+    const board = h('div', { class: 'board' },
+      h('div', { class: 'round-head' },
+        h('div', { class: 'round', text: `ROUND ${g.round} / ${g.totalRounds}` }),
+        h('div', { class: 'score', text: `${g.scores.me} : ${g.scores.opponent}` })),
+      h('div', { class: 'area' }, h('div', { class: 'label', text: `${opp.nickname}의 제출` }), oppRow, last && evalBlock(last.opponent.eval)),
+      h('div', { class: 'area' }, h('div', { class: 'label', text: '공용 카드' }), commRow),
+      h('div', { class: 'area' }, h('div', { class: 'label', text: '나의 제출' }), myRow, last && evalBlock(last.me.eval)),
+      status, actions);
+
+    // ----- hand
+    const handEl = h('div', { class: 'hand-cards' });
+    const visible = sortHand(g.hand.filter((c) => !(g.mySubmission && g.mySubmission.includes(c.id))));
+    for (const c of visible) {
+      const sel = selected.includes(c.id);
+      handEl.append(CardView.create(c, {
+        selected: sel, dim: !canSelect,
+        onclick: canSelect ? () => toggle(c.id, g) : null,
+      }));
+    }
+    const hand = h('div', { class: 'hand-panel' },
+      h('div', { class: 'hand-head' },
+        h('b', { text: `내 카드 (${visible.length}장)` }),
+        h('span', { class: 'count', text: `선택 ${selected.length}/2` }),
+        h('div', { class: 'seg' },
+          h('button', { class: sortMode === 'rank' ? 'on' : '', text: '숫자순', onclick: () => { sortMode = 'rank'; render(); } }),
+          h('button', { class: sortMode === 'suit' ? 'on' : '', text: '문양순', onclick: () => { sortMode = 'suit'; render(); } })),
+        h('span', { class: 'spacer' }),
+        h('button', {
+          class: 'primary', text: submitted ? '제출 완료' : '카드 제출', disabled: !(canSelect && selected.length === 2),
+          onclick: async () => {
+            const r = await call('game:submit', { cardIds: selected });
+            if (!r.ok) toast(errText(r));
+          },
+        })),
+      handEl);
+
+    // ----- sides
+    const left = h('div', { class: 'side left' },
+      h('div', { class: 'tabs' },
+        h('button', { class: sideTab === 'history' ? 'on' : '', text: '라운드 기록', onclick: () => { sideTab = 'history'; render(); } }),
+        h('button', { class: sideTab === 'tracker' ? 'on' : '', text: '카드 기록', onclick: () => { sideTab = 'tracker'; render(); } })),
+      sideTab === 'history' ? historyPanel(g) : trackerPanel(g));
+    const right = h('div', { class: 'side right' }, previewPanel(g));
+
+    return h('div', { class: 'game' }, top, h('div', { class: 'layout' }, left, h('div', { class: 'center' }, board, hand), right));
+  }
+
+  function toggle(id, g) {
+    if (selected.includes(id)) selected = selected.filter((x) => x !== id);
+    else if (selected.length < 2) selected = selected.concat(id);
+    else return toast('최대 2장까지 선택할 수 있습니다.');
+    render();
+  }
+
+  // ---------- final result ----------
+  function finalModal(v) {
+    const g = v.game; const res = g.result;
+    const me = v.players[v.you]; const opp = v.players[1 - v.you];
+    const title = { me: ['승리!', 'win'], opponent: ['패배', 'loss'], draw: ['무승부', 'draw'] }[res.winner];
+    const outLabel = { win: '승', loss: '패', draw: '무' };
+    const best = (side) => (res.bestHands[side] ? `${handName(res.bestHands[side])}` : '-');
+    const rematchSent = me.rematch; const oppWants = opp && opp.rematch;
+    const sp = g.specialsUsed.length
+      ? h('ul', null, g.specialsUsed.map((s) => {
+        const who = s.who === 'me' ? me.nickname : opp.nickname;
+        let desc = s.card.type === 'joker' ? '조커' : '미러';
+        const t = s.card.type === 'joker' ? s.transforms.joker : s.transforms.mirror;
+        if (t && t.used) desc += ` → ${cardText(t.as)}`; else desc += ' (족보에 미사용)';
+        return h('li', { text: `R${s.round} · ${who}: ${desc}` });
+      }))
+      : h('p', { class: 'note', text: '사용한 특수 카드가 없습니다.' });
+    const box = h('div', { class: 'modal-box' },
+      h('div', { class: 'final-title ' + title[1], text: title[0] }),
+      h('div', { class: 'final-score', text: `${g.scores.me} : ${g.scores.opponent}` }),
+      h('p', { class: 'note', style: 'text-align:center', text: `실제 진행 ${res.roundsPlayed}라운드 / 최대 ${g.totalRounds}라운드` }),
+      h('table', { class: 'res' },
+        h('tr', null, h('th', { text: '라운드' }), h('th', { text: '결과' }), h('th', { text: '내 족보' }), h('th', { text: '상대 족보' })),
+        g.history.map((r) => h('tr', null, h('td', { text: r.round }), h('td', { class: r.outcome === 'win' ? 'win-t' : r.outcome === 'loss' ? 'loss-t' : 'draw-t', text: outLabel[r.outcome] }), h('td', { text: handName(r.me.eval) }), h('td', { text: handName(r.opponent.eval) })))),
+      h('p', null, h('b', { text: '최고 족보  ' }), `${me.nickname}: ${best('me')}  /  ${opp.nickname}: ${best('opponent')}`),
+      h('h3', { text: '특수 카드 사용 기록' }), sp,
+      h('div', { class: 'row', style: 'margin-top:12px' },
+        h('button', { class: 'primary', disabled: rematchSent, text: rematchSent ? '상대방 응답 대기 중…' : oppWants ? '재대결 수락' : '재대결', onclick: async () => { const r = await call('game:rematch'); if (!r.ok) toast(errText(r)); } }),
+        h('button', { text: '라운드 결과 다시 보기', onclick: () => { showFinal = false; render(); } }),
+        h('button', { text: '메인 화면', onclick: leaveRoom })));
+    const m = document.getElementById('modal');
+    m.replaceChildren(box); m.classList.remove('hidden'); m.onclick = null; m.dataset.final = '1';
+  }
+
+  // ---------- render ----------
+  function render() {
+    const modal = document.getElementById('modal');
+    let screen;
+    if (!view) { screen = renderHome(); }
+    else if (!view.game) { screen = renderLobby(view); }
+    else { screen = renderGame(view); }
+    $app.replaceChildren(screen);
+    const finalOpen = view && view.game && view.game.state === 'GAME_OVER' && showFinal;
+    if (finalOpen) finalModal(view);
+    else if (modal.dataset.final === '1') { modal.classList.add('hidden'); modal.dataset.final = ''; }
+  }
+
+  // ---------- networking ----------
+  function start() {
+    socket = io({ reconnectionDelayMax: 3000 });
+    const conn = document.getElementById('conn');
+    socket.on('connect', async () => {
+      conn.classList.add('hidden');
+      if (session) {
+        const r = await call('room:rejoin', session);
+        if (!r.ok) leaveLocal(r.error === 'SESSION_INVALID' ? '이전 방에 복귀할 수 없습니다. (서버가 재시작되었거나 방이 만료되었습니다.)' : errText(r));
+      }
+    });
+    socket.on('disconnect', () => conn.classList.remove('hidden'));
+    socket.on('room:kicked', () => leaveLocal('다른 창에서 같은 자리에 접속하여 이 창은 연결이 해제되었습니다.'));
+    socket.on('room:state', (v) => {
+      const prevRound = view && view.game ? view.game.round : 0;
+      const prevCode = view && view.code;
+      view = v;
+      if (!v.game || v.game.round !== prevRound || v.code !== prevCode) { selected = []; if (!v.game || v.game.state !== 'GAME_OVER') showFinal = false; }
+      if (v.game) {
+        const ids = new Set(v.game.hand.map((c) => c.id));
+        selected = selected.filter((id) => ids.has(id));
+        if (v.game.mySubmission || v.game.state === 'ROUND_RESULT' || v.game.state === 'GAME_OVER') selected = [];
+      }
+      if (v.state === 'CARD_SELECTION' && v.game && v.game.round === 1 && v.game.history.length === 0) { showFinal = false; animatedRound = 0; }
+      render();
+    });
+    render();
+  }
+  start();
+})();

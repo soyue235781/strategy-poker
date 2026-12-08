@@ -1,0 +1,104 @@
+# Strategy Poker (임시 프로젝트명)
+
+포커 족보에 **한정된 카드 자원 관리**, **상대 패 추론**, **특수 카드(조커/미러)** 를 결합한 2인 온라인 전략 카드 게임입니다.
+게임 도중 새 개인 카드를 얻지 않고, 처음 받은 14장을 최대 7라운드에 걸쳐 소모합니다. 베팅·칩은 없습니다.
+
+## 게임 규칙
+
+- 카드 56장: 일반 52 + 조커 2 + 미러 2. 각자 일반 12장 + 조커 1 + 미러 1 = 14장, 남은 일반 28장은 공용 덱(특수 카드 미포함).
+- 매 라운드 공용 카드 4장 공개 → 각자 개인 카드 2장 비공개 제출(취소/변경 불가) → 양측 제출 완료 시 동시 공개.
+- 공용 4 + 개인 2 = 6장 중 최적 5장으로 족보 판정. 승리 1점, 패배/무승부 0점.
+- **조커**: 가장 높은 족보를 만드는 일반 카드 52종 중 하나로 자동 변환(해당 라운드만).
+- **미러**: 함께 낸 개인 카드 1장의 숫자·문양 복제(공용/상대 카드 복제 불가). 조커와 함께 내면 조커의 변환 결과를 복제.
+- 족보(높음→낮음): 파이브 오브 어 카인드 > 로열 플러시 > 스트레이트 플러시 > 포카드 > 풀하우스 > 플러시 > 스트레이트 > 트리플 > 투페어 > 원페어 > 하이카드. A-2-3-4-5 허용, K-A-2-3-4 불가, 문양 우열 없음.
+- 최대 7라운드. **점수 차 > 남은 라운드 수** 이면 즉시 종료. 최종 동점은 무승부.
+
+## 기술 스택
+
+Node.js + Express + Socket.IO (서버), HTML5/CSS3/Vanilla JS (클라이언트). DB 없음(서버 메모리). 테스트: `node:test` + `socket.io-client`.
+
+## 프로젝트 구조
+
+```
+server/            index.js(Express+Socket.IO) · socket/(이벤트 핸들러)
+  game/            Game.js(상태 머신·판정 진행) Room.js Deck.js Player.js RoomManager.js
+  utils/           errors.js validate.js
+shared/            constants.js(규칙 수치·족보표) cards.js specialCards.js pokerEvaluator.js
+                   → 서버와 브라우저(미리보기)가 같은 모듈을 사용. 최종 판정은 서버만 수행
+public/            index.html · css/ · js/(app.js UI, cardView.js 카드 렌더) · assets/cards/(카드 에셋·매핑)
+tests/             카드 · 족보 · 게임 진행 · Socket.IO 온라인/보안 테스트
+render.yaml        Render 배포 설정
+```
+
+라운드 수, 분배 수량, 족보 순위는 `shared/constants.js`의 `RULES` / `HAND_RANKS`에서 조정합니다. 게임 이름은 `public/index.html`의 title과 `public/js/app.js`의 `GAME_NAME`.
+
+## 로컬 실행
+
+```bash
+npm install
+npm start        # http://localhost:3000  (PORT 환경변수 우선)
+npm run dev      # 파일 변경 시 자동 재시작
+npm test
+```
+
+## 브라우저 창 2개로 멀티플레이 테스트
+
+1. `http://localhost:3000` 을 연다 → 닉네임 입력 → **방 만들기**.
+2. 두 번째 **창/탭**(세션은 탭별 `sessionStorage`에 저장되므로 같은 브라우저의 다른 탭 가능)에서 같은 주소를 열고 닉네임 입력 후 방 코드 입력(또는 대기실의 **초대 링크 복사**로 연 주소) → **방 코드로 입장**.
+3. 양쪽이 **준비** → 방장이 **게임 시작**.
+4. 새로고침해도 같은 탭에서는 자동 재접속되어 라운드·패·승점·제출 상태가 복구됩니다.
+
+## GitHub 연결
+
+```bash
+git init
+git add .
+git commit -m "Initial commit"
+git branch -M main
+git remote add origin https://github.com/<user>/<repo>.git
+git push -u origin main
+```
+
+## Render 배포
+
+1. Render 대시보드 → **New → Web Service** → GitHub 저장소 선택 (`render.yaml`이 있으면 Blueprint로도 가능).
+2. Runtime `Node`, Build `npm install --omit=dev`, Start `npm start`, Health Check `/healthz`, Plan `Free`.
+3. Render가 `PORT`를 주입하며 서버는 `0.0.0.0`에서 수신합니다. 별도 DB/유료 API 불필요.
+
+## 카드 에셋 교체
+
+기본값은 HTML/CSS/SVG로 그린 임시 카드(외부 이미지·유료 에셋 없음). 실제 이미지를 쓰려면 파일을 `public/assets/cards/`에 넣고 `public/assets/cards/cardMap.js`의 `files`에 매핑합니다.
+
+```js
+window.CARD_ASSETS.files = { SA: '/assets/cards/SA.png', S10: '/assets/cards/S10.png', JOKER: '/assets/cards/joker.png', MIRROR: '/assets/cards/mirror.png', BACK: '/assets/cards/back.png' };
+```
+키: `S/H/D/C` + `A,2..10,J,Q,K`, `JOKER`, `MIRROR`, `BACK`. 빠진 키는 자동으로 임시 카드로 대체되어 일부만 교체해도 동작합니다. 게임 로직 수정은 필요 없습니다. 에셋을 추가할 때는 라이선스를 먼저 확인하세요.
+
+## 디자인 / 폰트
+
+픽셀 아트 테마입니다. 색상과 픽셀 크기(`--px`)는 `public/css/style.css` 맨 위 `:root`에서 바꿀 수 있습니다. 문양·조커·미러 아이콘은 `public/js/cardView.js`의 `BITMAPS`(`#` = 픽셀)로 그립니다.
+폰트는 `public/assets/fonts/PFStardust.ttf`(PF스타더스트 3.0)를 사용합니다. 공개 배포 전 폰트 라이선스(재배포·웹폰트 사용 허용 여부)를 확인하세요.
+
+## 서버 권한 / 보안 요약
+
+서버가 셔플·분배·제출 검증·조커/미러 계산·판정·승점·종료를 모두 수행합니다. 클라이언트에는 본인 패와 공개 정보만 전송하며(상대 미사용 카드, 미공개 제출 카드, 미래 공용 카드, 덱 순서, 상대 토큰 제외), 소켓이 속한 방/플레이어는 서버가 바인딩한 값만 사용합니다. 닉네임은 서버에서 정제하고 클라이언트는 `textContent`로만 렌더링합니다.
+
+## 테스트
+
+`npm test` — 카드(56장·분배·ID 불변), 족보(11종·A-2-3-4-5·순환 불가·키커·무승부·조커/미러/조합·결정성), 게임 진행(7라운드·조기 종료 표·중복 제출/점수 차단·재대결), 온라인(2 클라이언트 전체 흐름·재접속·정보 비공개·위조/타 방 차단).
+
+## 현재 구현된 기능
+
+방 생성/입장(6자리 코드·초대 링크), 준비·시작, 7라운드 동시 제출·공개, 조커/미러, 실시간 예상 족보, 족보표, 라운드 기록, 카드 기록 패널, 결과 화면, 재대결, 재접속, 접속 끊김 표시, 모바일 반응형, 공개/비공개 정보 분리.
+
+## 알려진 제한사항
+
+- 게임 상태는 서버 메모리에만 있어 **서버 프로세스가 재시작되면(Render 무료 플랜 슬립 포함) 진행 중 게임과 방이 사라집니다.**
+- 모든 플레이어가 끊긴 방은 30분(`ROOM_TTL_MS`) 후 삭제됩니다. 한쪽이 끊겨도 자동 패배 처리되지 않으며 상대는 기다려야 합니다(타임아웃 없음).
+- 방 나가기를 누르면 진행 중이던 게임은 폐기되고 남은 플레이어는 대기실로 돌아갑니다.
+- 한 세션 토큰은 한 번에 한 소켓만 유지합니다(새 접속이 이전 접속을 대체).
+- 카드 이동 애니메이션은 공개 시 뒤집기·공용 카드 딜 효과 정도의 기본형입니다.
+
+## 추후 개선 아이디어
+
+제출 타임아웃/자동 승리 처리, 관전, 효과음, 실제 카드 아트, 방 영속화(Redis 등), 접근성(키보드 선택) 개선, 소켓 입력 스키마 검증 라이브러리 도입.

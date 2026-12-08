@@ -1,0 +1,124 @@
+'use strict';
+const { STATES } = require('../../shared/constants');
+const Player = require('./Player');
+const Game = require('./Game');
+const { GameError, assertTransition } = require('../utils/errors');
+
+const S = STATES;
+const LOBBY_TRANSITIONS = { [S.LOBBY]: [S.READY], [S.READY]: [S.LOBBY] };
+
+class Room {
+  constructor(code, { shuffle } = {}) {
+    this.code = code;
+    this.players = []; // max 2; index = seat during a game
+    this.lobbyState = S.LOBBY;
+    this.game = null;
+    this.shuffle = shuffle;
+    this.lastActivity = Date.now();
+    this.notice = null;
+  }
+
+  touch() { this.lastActivity = Date.now(); }
+  get state() { return this.game ? this.game.state : this.lobbyState; }
+
+  addPlayer(nickname) {
+    if (this.players.length >= 2) throw new GameError('ROOM_FULL', 'Room is full');
+    if (this.game) throw new GameError('GAME_IN_PROGRESS', 'Game already in progress');
+    const p = new Player(nickname);
+    this.players.push(p);
+    this._syncLobby();
+    this.touch();
+    return p;
+  }
+
+  playerByPid(pid) { return this.players.find((p) => p.pid === pid) || null; }
+  playerByToken(token) { return this.players.find((p) => p.matchesToken(token)) || null; }
+  seatOf(pid) { return this.players.findIndex((p) => p.pid === pid); }
+
+  _syncLobby() {
+    if (this.game) return;
+    const allReady = this.players.length === 2 && this.players.every((p) => p.ready);
+    const target = allReady ? S.READY : S.LOBBY;
+    if (target !== this.lobbyState) {
+      assertTransition(LOBBY_TRANSITIONS, this.lobbyState, target);
+      this.lobbyState = target;
+    }
+  }
+
+  setReady(pid, ready) {
+    if (this.game) throw new GameError('BAD_PHASE', 'Game already started');
+    const p = this.playerByPid(pid);
+    if (!p) throw new GameError('NOT_IN_ROOM', 'Not in room');
+    p.ready = !!ready;
+    this._syncLobby();
+    this.touch();
+  }
+
+  startGame(pid) {
+    if (this.game) throw new GameError('BAD_PHASE', 'Game already started');
+    if (this.seatOf(pid) !== 0) throw new GameError('NOT_HOST', 'Only the host can start');
+    if (this.players.length < 2) throw new GameError('NEED_OPPONENT', 'Waiting for an opponent');
+    if (!this.players.every((p) => p.ready) || this.lobbyState !== S.READY) throw new GameError('NOT_READY', 'Both players must be ready');
+    this._newGame();
+  }
+
+  _newGame() {
+    this.game = new Game({ shuffle: this.shuffle });
+    this.players.forEach((p) => { p.rematch = false; });
+    this.notice = null;
+    this.touch();
+  }
+
+  submit(pid, cardIds) {
+    if (!this.game) throw new GameError('BAD_PHASE', 'No game running');
+    const r = this.game.submit(this.seatOf(pid), cardIds);
+    this.touch();
+    return r;
+  }
+
+  nextRound(pid) {
+    if (!this.game) throw new GameError('BAD_PHASE', 'No game running');
+    this.game.nextRound(this.seatOf(pid));
+    this.touch();
+  }
+
+  /** Rematch vote; when both agree a fresh game replaces the finished one. */
+  rematch(pid) {
+    if (!this.game || !this.game.isOver()) throw new GameError('BAD_PHASE', 'Game is not over');
+    const p = this.playerByPid(pid);
+    p.rematch = true;
+    if (this.players.length === 2 && this.players.every((x) => x.rematch)) this._newGame();
+    this.touch();
+  }
+
+  /** Explicit leave: the game (if any) is discarded and the room returns to the lobby. */
+  removePlayer(pid) {
+    const i = this.seatOf(pid);
+    if (i < 0) return;
+    this.players.splice(i, 1);
+    const hadGame = !!this.game;
+    this.game = null;
+    this.lobbyState = S.LOBBY;
+    this.players.forEach((p) => { p.ready = false; p.rematch = false; });
+    this.notice = this.players.length ? (hadGame ? 'OPPONENT_LEFT_GAME' : 'OPPONENT_LEFT') : null;
+    this.touch();
+  }
+
+  isEmpty() { return this.players.length === 0; }
+  allDisconnected() { return this.players.every((p) => !p.connected); }
+
+  /** Everything a given player may know. Never contains tokens or hidden cards. */
+  viewFor(pid) {
+    const seat = this.seatOf(pid);
+    return {
+      code: this.code,
+      state: this.state,
+      you: seat,
+      players: this.players.map((p, i) => p.toPublic(i, i === 0)),
+      notice: this.notice,
+      game: this.game ? this.game.viewFor(seat) : null,
+    };
+  }
+}
+
+module.exports = Room;
