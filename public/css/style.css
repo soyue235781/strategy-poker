@@ -29,7 +29,7 @@ img, svg { image-rendering: pixelated; }
 .hidden { display: none !important; }
 
 /* Pixel frame: notched-corner border made from hard box-shadows (no blur, no radius). */
-.pf, button, input, .card-panel, .side, .topbar, .hand-panel, .board, .modal-box, .player-row, .hist, .code-box, .notice, .trans {
+.pf, button, input, .card-panel, .account-box, .searching, .side, .topbar, .hand-panel, .board, .modal-box, .player-row, .hist, .code-box, .notice, .trans {
   --bc: var(--line);
   border: none; border-radius: 0;
   box-shadow:
@@ -91,6 +91,16 @@ h3::before { content: '▶ '; font-size: 11px; vertical-align: 2px; }
 .tag.ok { color: var(--ink); background: var(--win); } .tag.host { color: var(--ink); background: var(--gold); }
 .note { color: var(--muted); font-size: 14px; }
 .notice { background: #3d2e12; padding: 8px 12px; font-size: 14px; --bc: var(--gold); }
+
+/* Account (Google login) box and quick-match waiting panel */
+.account-box { background: var(--ink); padding: 10px 12px; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+.account-box .acc-title { color: var(--gold); font-size: 13px; letter-spacing: .12em; }
+.account-box .acc-stats { color: var(--text); font-size: 16px; }
+.gsi-btn { min-height: 44px; display: flex; align-items: center; justify-content: center; }
+.searching { background: var(--ink); padding: 18px 12px; text-align: center; display: flex; flex-direction: column; gap: 8px; --bc: var(--gold); }
+.searching .search-title { color: var(--gold2); font-size: 22px; }
+.searching .search-dots { color: var(--muted); letter-spacing: .3em; animation: searchBlink 1.2s steps(4) infinite; }
+@keyframes searchBlink { 0% { opacity: .25; } 50% { opacity: 1; } 100% { opacity: .25; } }
 
 /* ---------- Cards ---------- */
 .card {

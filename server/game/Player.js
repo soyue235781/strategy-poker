@@ -10,6 +10,7 @@ class Player {
     this.connected = false;
     this.ready = false;
     this.rematch = false;
+    this.userId = null; // logged-in account (server-only, used for stats) — never sent to clients
   }
 
   matchesToken(token) {

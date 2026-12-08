@@ -15,13 +15,14 @@
 
 ## 기술 스택
 
-Node.js + Express + Socket.IO (서버), HTML5/CSS3/Vanilla JS (클라이언트). DB 없음(서버 메모리). 테스트: `node:test` + `socket.io-client`.
+Node.js + Express + Socket.IO (서버), HTML5/CSS3/Vanilla JS (클라이언트). 게임 상태는 서버 메모리, 계정·전적은 Postgres(`pg`, 선택). Google 로그인 검증은 `google-auth-library`. 테스트: `node:test` + `socket.io-client`.
 
 ## 프로젝트 구조
 
 ```
 server/            index.js(Express+Socket.IO) · socket/(이벤트 핸들러)
-  game/            Game.js(상태 머신·판정 진행) Room.js Deck.js Player.js RoomManager.js
+  game/            Game.js(상태 머신·판정 진행) Room.js Deck.js Player.js RoomManager.js Matchmaker.js(빠른 대전)
+  accounts/        google.js(ID 토큰 검증) store.js(Postgres / 메모리 저장소)
   utils/           errors.js validate.js
 shared/            constants.js(규칙 수치·족보표) cards.js specialCards.js pokerEvaluator.js
                    → 서버와 브라우저(미리보기)가 같은 모듈을 사용. 최종 판정은 서버만 수행
@@ -65,6 +66,19 @@ git push -u origin main
 2. Runtime `Node`, Build `npm install --omit=dev`, Start `npm start`, Health Check `/healthz`, Plan `Free`.
 3. Render가 `PORT`를 주입하며 서버는 `0.0.0.0`에서 수신합니다. 별도 DB/유료 API 불필요.
 
+## 빠른 대전 / Google 로그인 / 전적
+
+- **빠른 대전**: 메인 화면의 `빠른 대전`을 누르면 서버 대기열(메모리)에 들어가고, 두 명이 모이면 방이 자동으로 만들어져 바로 게임이 시작됩니다. 방 코드 방식도 그대로 쓸 수 있습니다.
+- **Google 로그인(선택)**: Google Identity Services 버튼으로 받은 ID 토큰을 서버가 `google-auth-library`로 검증합니다(서명·만료·대상 클라이언트 ID 확인). 클라이언트 보안 비밀번호(secret)는 쓰지 않습니다. 저장하는 값은 Google 계정 고유 ID(`sub`)와 닉네임뿐이고, 이메일과 실명은 저장하지 않습니다. 로그인 세션 토큰은 해시로만 DB에 저장되며 30일 후 만료됩니다.
+- **전적**: 로그인한 플레이어가 게임을 끝까지 마치면 승/패/무가 기록됩니다. 중간에 나간 게임과, 같은 계정이 양쪽 자리에 앉은 게임은 기록하지 않습니다.
+- **DB**: `DATABASE_URL`(Postgres)이 있으면 테이블(`sp_users`, `sp_sessions`, `sp_games`)을 시작 시 자동으로 만듭니다. 없으면 메모리에 저장되어 재시작 시 사라집니다.
+
+### 설정 방법
+
+1. **Google Cloud Console → API 및 서비스 → 사용자 인증 정보 → OAuth 클라이언트 ID(웹 애플리케이션)**에서 **승인된 JavaScript 원본**에 Render 주소(`https://<서비스>.onrender.com`)와 `http://localhost:3000`, `http://localhost`를 등록합니다. 클라이언트 ID는 `server/accounts/google.js`에 기본값으로 들어 있고, `GOOGLE_CLIENT_ID` 환경변수로 바꿀 수 있습니다.
+2. **DB**: Neon 또는 Supabase에서 무료 Postgres를 만들고 접속 문자열을 Render → 서비스 → **Environment**의 `DATABASE_URL`에 넣습니다. Supabase는 Render에서 IPv4로 접속해야 하므로 **Connection pooler(Session/Transaction) 주소**를 사용하세요. 접속 문자열에는 비밀번호가 들어 있으니 코드나 GitHub에 올리지 마세요.
+3. 로컬에서 DB를 쓰려면 `.env`에 `DATABASE_URL`을 적고 `node --env-file=.env server/index.js`로 실행합니다.
+
 ## 카드 에셋 교체
 
 기본값은 HTML/CSS/SVG로 그린 임시 카드(외부 이미지·유료 에셋 없음). 실제 이미지를 쓰려면 파일을 `public/assets/cards/`에 넣고 `public/assets/cards/cardMap.js`의 `files`에 매핑합니다.
@@ -90,7 +104,7 @@ BGM은 `public/assets/audio/title.mp3`(메인·대기실), `game.mp3`(게임 중
 
 ## 현재 구현된 기능
 
-방 생성/입장(6자리 코드·초대 링크), 준비·시작, 7라운드 동시 제출·공개, 조커/미러, 실시간 예상 족보, 족보표, 라운드 기록, 카드 기록 패널, 결과 화면, 재대결, 재접속, 접속 끊김 표시, 모바일 반응형, 공개/비공개 정보 분리.
+빠른 대전 매칭, Google 로그인(선택), 전적 저장(승/패/무·승률), 방 생성/입장(6자리 코드·초대 링크), 준비·시작, 7라운드 동시 제출·공개, 조커/미러, 실시간 예상 족보, 족보표, 라운드 기록, 카드 기록 패널, 결과 화면, 재대결, 재접속, 접속 끊김 표시, 모바일 반응형, 공개/비공개 정보 분리.
 
 ## 알려진 제한사항
 
@@ -98,6 +112,7 @@ BGM은 `public/assets/audio/title.mp3`(메인·대기실), `game.mp3`(게임 중
 - 모든 플레이어가 끊긴 방은 30분(`ROOM_TTL_MS`) 후 삭제됩니다. 한쪽이 끊겨도 자동 패배 처리되지 않으며 상대는 기다려야 합니다(타임아웃 없음).
 - 방 나가기를 누르면 진행 중이던 게임은 폐기되고 남은 플레이어는 대기실로 돌아갑니다.
 - 한 세션 토큰은 한 번에 한 소켓만 유지합니다(새 접속이 이전 접속을 대체).
+- 빠른 대전 대기열은 서버 메모리에 있어 연결이 끊기면 대기가 취소됩니다. 실력 기반 매칭과 랭킹은 없습니다.
 - 카드 이동 애니메이션은 공개 시 뒤집기·공용 카드 딜 효과 정도의 기본형입니다.
 
 ## 추후 개선 아이디어

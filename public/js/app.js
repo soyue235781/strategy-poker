@@ -39,6 +39,7 @@
     NEED_OPPONENT: '상대방을 기다리는 중입니다.', ALREADY_SUBMITTED: '이미 제출했습니다.', CARD_NOT_OWNED: '보유하지 않은 카드입니다.',
     BAD_SUBMISSION: '카드 2장을 정확히 선택하세요.', BAD_PHASE: '지금은 할 수 없는 행동입니다.', SESSION_INVALID: '세션이 만료되었습니다.',
     RATE_LIMIT: '요청이 너무 많습니다. 잠시 후 다시 시도하세요.', ALREADY_IN_ROOM: '이미 방에 입장해 있습니다.',
+    IN_QUEUE: '빠른 대전 대기를 먼저 취소하세요.', AUTH_FAILED: 'Google 로그인에 실패했습니다.', AUTH_EXPIRED: '로그인이 만료되었습니다. 다시 로그인하세요.',
   };
   const errText = (r) => ERR[r && r.error] || (r && r.message) || '오류가 발생했습니다.';
   const handName = (e) => e.nameKo;
@@ -137,6 +138,75 @@
   let nickDraft = store.get('localStorage', 'sp_nick') || '';
   let codeDraft = new URLSearchParams(location.search).get('room') || '';
 
+  // ---------- account (Google login) & quick match ----------
+  let config = { googleClientId: '', statsPersistent: false };
+  let account = null; // {nickname, stats} once the server accepted our login
+  let accountToken = store.get('localStorage', 'sp_account');
+  let gisReady = false;
+  let matching = null; // {since} while waiting in the quick-match queue
+
+  function setAccountToken(t) { accountToken = t; if (t) store.set('localStorage', 'sp_account', t); else store.del('localStorage', 'sp_account'); }
+  function signedIn(profile) {
+    account = profile;
+    if (!nickDraft && profile.nickname) { nickDraft = profile.nickname; store.set('localStorage', 'sp_nick', nickDraft); }
+    render();
+  }
+  function loadGoogle() {
+    if (!config.googleClientId || document.getElementById('gsi-script')) return;
+    const s = document.createElement('script');
+    s.id = 'gsi-script'; s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
+    s.onload = () => {
+      google.accounts.id.initialize({
+        client_id: config.googleClientId,
+        callback: async (resp) => {
+          const r = await call('auth:google', { credential: resp.credential });
+          if (!r.ok) return toast(errText(r));
+          setAccountToken(r.accountToken);
+          signedIn(r.profile);
+          toast('로그인했습니다.');
+        },
+      });
+      gisReady = true; render();
+    };
+    s.onerror = () => toast('Google 로그인을 불러오지 못했습니다.');
+    document.head.append(s);
+  }
+  async function resumeLogin() {
+    if (!accountToken) return;
+    const r = await call('auth:resume', { accountToken });
+    if (r.ok) signedIn(r.profile);
+    else if (r.error === 'AUTH_EXPIRED') { setAccountToken(null); account = null; render(); }
+  }
+  async function logout() {
+    await call('auth:logout', { accountToken });
+    setAccountToken(null); account = null;
+    if (gisReady) google.accounts.id.disableAutoSelect();
+    render();
+  }
+  const statLine = (s) => `${s.games}전 ${s.wins}승 ${s.losses}패 ${s.draws}무` + (s.games ? ` · 승률 ${Math.round((s.wins / s.games) * 100)}%` : '');
+  function accountBox() {
+    if (account) {
+      return h('div', { class: 'account-box' },
+        h('div', { class: 'acc-title', text: 'GOOGLE 로그인됨' }),
+        h('div', { class: 'acc-stats', text: statLine(account.stats) }),
+        !config.statsPersistent && h('div', { class: 'note', text: '※ 서버에 DB가 연결되지 않아 재시작 시 전적이 초기화됩니다.' }),
+        h('button', { class: 'small ghost', text: '로그아웃', onclick: logout }));
+    }
+    if (!config.googleClientId) return null;
+    return h('div', { class: 'account-box' },
+      h('div', { id: 'gsi-btn', class: 'gsi-btn' }, !gisReady && h('span', { class: 'note', text: 'Google 로그인 불러오는 중…' })),
+      h('div', { class: 'note', text: '로그인하면 전적이 저장됩니다. 로그인 없이도 플레이할 수 있습니다.' }));
+  }
+  function mountGoogleButton() {
+    const el = document.getElementById('gsi-btn');
+    if (!el || !gisReady) return;
+    google.accounts.id.renderButton(el, { type: 'standard', theme: 'filled_black', size: 'large', text: 'signin_with', shape: 'rectangular', locale: 'ko', width: 260 });
+  }
+  setInterval(() => {
+    const el = document.getElementById('match-time');
+    if (el && matching) el.textContent = `${Math.floor((Date.now() - matching.since) / 1000)}초`;
+  }, 500);
+
   const call = (ev, payload) => new Promise((res) => socket.emit(ev, payload || {}, res));
   function saveSession(s) { session = s; if (s) store.set('sessionStorage', 'sp_session', JSON.stringify(s)); else store.del('sessionStorage', 'sp_session'); }
   function leaveLocal(msg) {
@@ -192,10 +262,27 @@
       saveSession({ code: r.code, token: r.token });
       history.replaceState(null, '', location.pathname);
     }
+    async function quickMatch() {
+      setErr('');
+      const r = await call('match:join', { nickname: nick.value });
+      if (!r.ok) return setErr(errText(r));
+      if (!view) { matching = { since: Date.now() }; render(); }
+    }
+    async function cancelMatch() { matching = null; render(); await call('match:cancel'); }
+    const logo = h('div', { class: 'logo' }, h('div', { class: 'mark', text: GAME_NAME }), h('div', { class: 'sub', text: '2-PLAYER STRATEGY CARD GAME' }), h('div', { class: 'suits', text: '♠ ♥ ♦ ♣' }));
+    if (matching) {
+      return h('div', { class: 'center-screen' }, h('div', { class: 'card-panel stack' }, logo,
+        h('div', { class: 'searching' }, h('div', { class: 'search-title', text: '상대를 찾는 중' }), h('div', { class: 'search-dots', text: '♠ ♥ ♦ ♣' }), h('div', { id: 'match-time', class: 'note', text: '0초' })),
+        h('div', { class: 'note', text: '다른 플레이어가 빠른 대전을 누르면 바로 게임이 시작됩니다.' }),
+        h('button', { text: '취소', onclick: cancelMatch }),
+        GameAudio.controls()));
+    }
     return h('div', { class: 'center-screen' }, h('div', { class: 'card-panel stack' },
-      h('div', { class: 'logo' }, h('div', { class: 'mark', text: GAME_NAME }), h('div', { class: 'sub', text: '2-PLAYER STRATEGY CARD GAME' }), h('div', { class: 'suits', text: '♠ ♥ ♦ ♣' })),
+      logo,
+      accountBox(),
       nick,
-      h('button', { class: 'primary', text: '방 만들기', onclick: () => enter('room:create', { nickname: nick.value }) }),
+      h('button', { class: 'primary', text: '빠른 대전', onclick: quickMatch }),
+      h('button', { text: '방 만들기', onclick: () => enter('room:create', { nickname: nick.value }) }),
       h('div', { class: 'divider', text: '또는' }),
       code,
       h('button', { text: '방 코드로 입장', onclick: () => enter('room:join', { nickname: nick.value, code: code.value }) }),
@@ -488,6 +575,7 @@
         g.history.map((r) => h('tr', null, h('td', { text: r.round }), h('td', { class: r.outcome === 'win' ? 'win-t' : r.outcome === 'loss' ? 'loss-t' : 'draw-t', text: outLabel[r.outcome] }), h('td', { text: handName(r.me.eval) }), h('td', { text: handName(r.opponent.eval) })))),
       h('p', null, h('b', { text: '최고 족보  ' }), `${me.nickname}: ${best('me')}  /  ${opp.nickname}: ${best('opponent')}`),
       h('h3', { text: '특수 카드 사용 기록' }), sp,
+      account && h('p', { class: 'note', style: 'text-align:center', text: `내 전적: ${statLine(account.stats)}` }),
       h('div', { class: 'row', style: 'margin-top:12px' },
         h('button', { class: 'primary', disabled: rematchSent, text: rematchSent ? '상대방 응답 대기 중…' : oppWants ? '재대결 수락' : '재대결', onclick: async () => { const r = await call('game:rematch'); if (!r.ok) toast(errText(r)); } }),
         h('button', { text: '라운드 결과 다시 보기', onclick: () => { showFinal = false; render(); } }),
@@ -504,6 +592,7 @@
     else if (!view.game) { screen = renderLobby(view); }
     else { screen = renderGame(view); }
     $app.replaceChildren(screen);
+    mountGoogleButton();
     positionDeals();
     GameAudio.setTrack(view && view.game ? 'game' : 'title');
     if (view) anim.fresh = false;
@@ -518,13 +607,17 @@
     const conn = document.getElementById('conn');
     socket.on('connect', async () => {
       conn.classList.add('hidden');
+      if (matching) { matching = null; render(); } // the server's queue does not survive a reconnect
+      resumeLogin();
       if (session) {
         const r = await call('room:rejoin', session);
         if (!r.ok) leaveLocal(r.error === 'SESSION_INVALID' ? '이전 방에 복귀할 수 없습니다. (서버가 재시작되었거나 방이 만료되었습니다.)' : errText(r));
       }
     });
     socket.on('disconnect', () => conn.classList.remove('hidden'));
-    socket.on('room:kicked', () => leaveLocal('다른 창에서 같은 자리에 접속하여 이 창은 연결이 해제되었습니다.'));
+    socket.on('match:found', (m) => { matching = null; saveSession({ code: m.code, token: m.token }); history.replaceState(null, '', location.pathname); });
+    socket.on('account:profile', (p) => { if (account) { account = Object.assign({}, account, p); render(); } });
+    socket.on('room:kicked',() => leaveLocal('다른 창에서 같은 자리에 접속하여 이 창은 연결이 해제되었습니다.'));
     socket.on('room:state', (v) => {
       const prevRound = view && view.game ? view.game.round : 0;
       const prevCode = view && view.code;
@@ -539,6 +632,7 @@
       render();
     });
     render();
+    fetch('/api/config').then((r) => r.json()).then((c) => { config = c; loadGoogle(); render(); }).catch(() => {});
   }
   start();
 })();

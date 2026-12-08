@@ -5,28 +5,40 @@ const express = require('express');
 const { Server } = require('socket.io');
 const RoomManager = require('./game/RoomManager');
 const { attach } = require('./socket');
+const { createStore } = require('./accounts/store');
+const { createGoogleVerifier, clientId } = require('./accounts/google');
 
-function createServer({ shuffle, ttlMs } = {}) {
+function createServer({ shuffle, ttlMs, store, verifyGoogle } = {}) {
   const app = express();
   app.disable('x-powered-by');
   const server = http.createServer(app);
   const io = new Server(server, { maxHttpBufferSize: 1e4, serveClient: true });
   const manager = new RoomManager({ shuffle, ttlMs: ttlMs || Number(process.env.ROOM_TTL_MS) || undefined });
+  store = store || createStore();
   manager.startSweeper();
-  attach(io, manager);
+  const { matchmaker } = attach(io, manager, { store, verifyGoogle: verifyGoogle || createGoogleVerifier() });
 
   app.get('/healthz', (req, res) => res.json({ ok: true }));
+  // Public config for the browser. The Google client ID is public by design.
+  app.get('/api/config', (req, res) => res.json({ googleClientId: clientId(), statsPersistent: store.persistent }));
   app.use('/shared', express.static(path.join(__dirname, '..', 'shared')));
   app.use(express.static(path.join(__dirname, '..', 'public')));
 
-  const close = () => new Promise((resolve) => { manager.stop(); io.close(() => resolve()); });
-  return { app, server, io, manager, close };
+  const ready = store.init();
+  const close = () => new Promise((resolve) => { manager.stop(); io.close(() => resolve()); }).then(() => store.close());
+  return { app, server, io, manager, store, matchmaker, ready, close };
 }
 
 if (require.main === module) {
   const port = Number(process.env.PORT) || 3000;
-  const { server } = createServer();
-  server.listen(port, '0.0.0.0', () => console.log(`Strategy Poker listening on http://localhost:${port}`));
+  const { server, store, ready } = createServer();
+  ready.then(() => {
+    if (!store.persistent) console.warn('[accounts] DATABASE_URL not set: logins and stats are kept in memory only.');
+    server.listen(port, '0.0.0.0', () => console.log(`Strategy Poker listening on http://localhost:${port}`));
+  }).catch((err) => {
+    console.error('[db] could not initialise the database:', err.message);
+    process.exit(1);
+  });
 }
 
 module.exports = { createServer };

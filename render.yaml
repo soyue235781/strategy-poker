@@ -9,3 +9,6 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 20
+      # Postgres connection string (Neon / Supabase pooler). Set it in the Render dashboard.
+      - key: DATABASE_URL
+        sync: false
