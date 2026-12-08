@@ -77,7 +77,8 @@ window.CARD_ASSETS.files = { SA: '/assets/cards/SA.png', S10: '/assets/cards/S10
 ## 디자인 / 폰트
 
 픽셀 아트 테마입니다. 색상과 픽셀 크기(`--px`)는 `public/css/style.css` 맨 위 `:root`에서 바꿀 수 있습니다. 문양·조커·미러 아이콘은 `public/js/cardView.js`의 `BITMAPS`(`#` = 픽셀)로 그립니다.
-폰트는 `public/assets/fonts/PFStardust.ttf`(PF스타더스트 3.0)를 사용합니다. 공개 배포 전 폰트 라이선스(재배포·웹폰트 사용 허용 여부)를 확인하세요.
+폰트는 `public/assets/fonts/PFStardust.ttf`(PF스타더스트 3.0)를 사용합니다.
+BGM은 `public/assets/audio/title.mp3`(메인·대기실), `game.mp3`(게임 중)이며 같은 이름으로 파일만 바꾸면 교체됩니다. 효과음은 `public/js/audio.js`에서 WebAudio로 합성합니다(파일 없음). 브라우저 정책상 첫 클릭 이후부터 소리가 나며, 화면의 `BGM` / `효과음` 버튼으로 끌 수 있습니다(브라우저에 저장). 공개 배포 전 폰트 라이선스(재배포·웹폰트 사용 허용 여부)를 확인하세요.
 
 ## 서버 권한 / 보안 요약
 

@@ -63,8 +63,48 @@
   let animatedRound = 0;
   // Deal animation clocks. Keys identify "new cards appeared"; start times let a re-render
   // in the middle of an animation continue it (negative animation-delay) instead of restarting.
-  const anim = { handKey: '', handStart: 0, commKey: '', commStart: 0 };
+  const anim = { handKey: '', handStart: 0, commKey: '', commStart: 0, resultKey: '', fresh: true };
   const DEAL = { HAND_STAGGER: 0.06, HAND_DUR: 0.6, COMM_STAGGER: 0.2, COMM_DUR: 0.75 };
+  const FX = { BANNER_MS: 1400, RESULT_DELAY_MS: 900, RESULT_MS: 1900 };
+  const $fx = document.getElementById('fx');
+
+  /** Full-width "ROUND N" strip that slides across the screen. */
+  function showRoundBanner(round, total) {
+    const final = round === total;
+    const el = h('div', { class: 'round-banner' + (final ? ' final' : '') },
+      h('div', { class: 'rb-text' }, h('span', { class: 'rb-small', text: final ? 'FINAL' : `${round} / ${total}` }), `ROUND ${round}`));
+    el.style.animationDuration = FX.BANNER_MS + 'ms';
+    el.firstChild.style.animationDuration = FX.BANNER_MS + 'ms';
+    $fx.append(el);
+    (final ? GameAudio.sfx.final : GameAudio.sfx.round)();
+    setTimeout(() => el.remove(), FX.BANNER_MS + 50);
+  }
+
+  /** Big WIN / LOSE / DRAW stamp; confetti on a win, screen shake on a loss. */
+  function showResultFx(outcome) {
+    const text = { win: 'WIN!', loss: 'LOSE', draw: 'DRAW' }[outcome];
+    const el = h('div', { class: 'result-fx ' + outcome }, h('div', { class: 'rf-text', text }));
+    if (outcome === 'win') {
+      const colors = ['#f7c548', '#5ee07a', '#6fa8ff', '#ff5d73', '#f1ecff'];
+      for (let i = 0; i < 36; i++) {
+        const a = (i / 36) * Math.PI * 2 + Math.random() * 0.3;
+        const r = 160 + Math.random() * 220;
+        const p = h('i', { class: 'confetti' });
+        p.style.setProperty('--dx', Math.round(Math.cos(a) * r) + 'px');
+        p.style.setProperty('--dy', Math.round(Math.sin(a) * r * 0.7 + 120) + 'px');
+        p.style.background = colors[i % colors.length];
+        p.style.animationDelay = Math.round(Math.random() * 120) + 'ms';
+        el.append(p);
+      }
+    }
+    $fx.append(el);
+    GameAudio.sfx[outcome === 'loss' ? 'lose' : outcome]();
+    if (outcome === 'loss') {
+      $app.classList.remove('shake'); void $app.offsetWidth; $app.classList.add('shake');
+      setTimeout(() => $app.classList.remove('shake'), 600);
+    }
+    setTimeout(() => el.remove(), FX.RESULT_MS);
+  }
 
   /** Mark a card to play the deal-from-deck + flip animation, if it is still running. */
   function dealAnim(el, start, delay, dur) {
@@ -160,7 +200,8 @@
       code,
       h('button', { text: '방 코드로 입장', onclick: () => enter('room:join', { nickname: nick.value, code: code.value }) }),
       err,
-      h('div', { class: 'row' }, h('button', { class: 'ghost', text: '게임 규칙', onclick: showRules }), h('button', { class: 'ghost', text: '전체 족보', onclick: showHands }))));
+      h('div', { class: 'row' }, h('button', { class: 'ghost', text: '게임 규칙', onclick: showRules }), h('button', { class: 'ghost', text: '전체 족보', onclick: showHands })),
+      GameAudio.controls()));
   }
 
   // ---------- lobby ----------
@@ -195,7 +236,8 @@
         h('button', { class: me.ready ? '' : 'primary', text: me.ready ? '준비 취소' : '준비', onclick: async () => { const r = await call('room:ready', { ready: !me.ready }); if (!r.ok) toast(errText(r)); } }),
         isHost && h('button', { class: 'primary', text: '게임 시작', disabled: !(both && v.players.every((p) => p.ready)), onclick: async () => { const r = await call('room:start'); if (!r.ok) toast(errText(r)); } })),
       !isHost && both && h('div', { class: 'note', text: '양측이 준비되면 방장이 게임을 시작합니다.' }),
-      h('button', { class: 'ghost', text: '방 나가기', onclick: leaveRoom })));
+      h('button', { class: 'ghost', text: '방 나가기', onclick: leaveRoom }),
+      GameAudio.controls()));
   }
   async function leaveRoom() { await call('room:leave'); leaveLocal(); }
 
@@ -300,6 +342,7 @@
       h('span', { class: 'chip ' + (o.hasMirror ? 'have' : 'gone'), text: '미러 ' + (o.hasMirror ? '보유' : '소진') }),
       h('span', { class: 'chip ' + (o.submitted || inResult ? 'ok' : 'wait'), text: o.submitted || inResult ? '제출 완료' : '선택 중' }),
       h('span', { class: 'spacer' }),
+      GameAudio.controls(),
       h('button', { class: 'ghost small', text: '규칙', onclick: showRules }),
       h('button', { class: 'ghost small', text: '방 나가기', onclick: () => { if (confirm('방을 나가면 진행 중인 게임이 종료됩니다. 나갈까요?')) leaveRoom(); } }));
 
@@ -314,17 +357,31 @@
     else { for (let i = 0; i < 2; i++) myRow.append(selected[i] ? CardView.create(handById.get(selected[i])) : CardView.slot()); }
     if (animate) [...oppRow.children, ...myRow.children].forEach((c, i) => { c.classList.add('flip'); c.style.animationDelay = i * 0.12 + 's'; });
 
-    // New hand (game start / rematch) and new community cards trigger deal animations.
+    // Sequence on a new round: ROUND banner -> (round 1: hand deal) -> community deal.
+    // `fresh` = first state after loading the page (rejoin): skip banner / result effects.
     const now = performance.now();
+    const commKey = g.community.map((c) => c.id).join();
+    const newRound = !!commKey && commKey !== anim.commKey;
+    const lead = newRound && !anim.fresh ? FX.BANNER_MS * 0.85 : 0;
+    if (newRound && !anim.fresh) showRoundBanner(g.round, g.totalRounds);
     if (g.round === 1 && g.history.length === 0 && g.hand.length === C.RULES.NORMAL_PER_PLAYER + 2) {
       const hk = g.hand.map((c) => c.id).sort().join();
-      if (hk !== anim.handKey) { anim.handKey = hk; anim.handStart = now; }
+      if (hk !== anim.handKey) {
+        anim.handKey = hk; anim.handStart = now + lead;
+        g.hand.forEach((c, i) => GameAudio.at(anim.handStart + i * DEAL.HAND_STAGGER * 1000 + 40, GameAudio.sfx.deal));
+      }
     }
-    const commKey = g.community.map((c) => c.id).join();
-    if (commKey && commKey !== anim.commKey) {
+    if (newRound) {
       anim.commKey = commKey;
       const handEnd = anim.handStart + (DEAL.HAND_STAGGER * (C.RULES.NORMAL_PER_PLAYER + 1) + DEAL.HAND_DUR) * 1000;
-      anim.commStart = Math.max(now, handEnd - 300); // community follows the hand deal
+      anim.commStart = Math.max(now + lead, handEnd - 300); // community follows the hand deal
+      g.community.forEach((c, i) => GameAudio.at(anim.commStart + (i * DEAL.COMM_STAGGER + DEAL.COMM_DUR * 0.6) * 1000, GameAudio.sfx.place));
+    }
+    // Round result effect, once per resolved round, after the reveal flip.
+    const resultKey = anim.handKey + ':' + g.history.length;
+    if (inResult && resultKey !== anim.resultKey) {
+      anim.resultKey = resultKey;
+      if (!anim.fresh) setTimeout(() => showResultFx(last.outcome), FX.RESULT_DELAY_MS);
     }
     const commRow = h('div', { class: 'cards-row' }, g.community.map((c, i) => {
       const e = CardView.create(c);
@@ -339,7 +396,7 @@
     let status;
     if (inResult) {
       const label = { win: '승리!', loss: '패배', draw: '무승부' }[last.outcome];
-      status = h('div', { class: 'banner ' + last.outcome, text: label });
+      status = h('div', { class: 'banner ' + last.outcome + (animate ? ' pop' : ''), text: label });
     } else if (submitted) status = h('div', { class: 'note', text: '상대방의 제출을 기다리는 중…' });
     else status = h('div', { class: 'note', text: '개인 카드 2장을 선택하고 제출하세요.' });
 
@@ -448,6 +505,8 @@
     else { screen = renderGame(view); }
     $app.replaceChildren(screen);
     positionDeals();
+    GameAudio.setTrack(view && view.game ? 'game' : 'title');
+    if (view) anim.fresh = false;
     const finalOpen = view && view.game && view.game.state === 'GAME_OVER' && showFinal;
     if (finalOpen) finalModal(view);
     else if (modal.dataset.final === '1') { modal.classList.add('hidden'); modal.dataset.final = ''; }

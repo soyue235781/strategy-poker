@@ -152,6 +152,70 @@ h3::before { content: '▶ '; font-size: 11px; vertical-align: 2px; }
   animation-name: coverHide; animation-timing-function: linear; animation-fill-mode: backwards; }
 @keyframes coverHide { 0%, 79.9% { visibility: visible; } 80%, 100% { visibility: hidden; } }
 
+/* ---------- Screen effects (#fx layer, above the game, below modals) ---------- */
+.fx-layer { position: fixed; inset: 0; pointer-events: none; z-index: 30; overflow: hidden; }
+
+/* ROUND N strip: band opens, text slides in from the right, holds, exits left, band closes */
+.round-banner { position: absolute; left: 0; right: 0; top: 38%; height: 96px; display: flex; align-items: center; justify-content: center;
+  background: var(--ink); border-top: var(--px) solid var(--gold); border-bottom: var(--px) solid var(--gold);
+  background-image: repeating-linear-gradient(90deg, transparent 0 12px, rgba(247,197,72,.07) 12px 24px);
+  animation-name: bandOpen; animation-timing-function: steps(1); animation-fill-mode: both; }
+.round-banner.final { border-color: var(--loss); }
+@keyframes bandOpen {
+  0% { transform: scaleY(0); } 5% { transform: scaleY(.35); } 10% { transform: scaleY(1); }
+  88% { transform: scaleY(1); } 94% { transform: scaleY(.35); } 100% { transform: scaleY(0); }
+}
+.rb-text { font-size: 48px; color: var(--gold2); text-shadow: var(--px) var(--px) 0 #a3561d, calc(var(--px) * 2) calc(var(--px) * 2) 0 #000;
+  display: flex; align-items: baseline; gap: 18px; white-space: nowrap;
+  animation-name: textSlide; animation-timing-function: steps(6); animation-fill-mode: both; }
+.round-banner.final .rb-text { color: #ff9aa8; }
+.rb-small { font-size: 18px; color: var(--muted); text-shadow: none; }
+@keyframes textSlide {
+  0%, 8% { transform: translateX(70vw); } 28% { transform: translateX(0); }
+  74% { transform: translateX(0); } 92%, 100% { transform: translateX(-70vw); }
+}
+
+/* WIN / LOSE / DRAW stamp */
+.result-fx { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.result-fx.win { animation: flashGold .5s steps(2) both; }
+.result-fx.loss { animation: flashRed .5s steps(2) both; }
+@keyframes flashGold { 0% { background: rgba(247,197,72,.35); } 100% { background: transparent; } }
+@keyframes flashRed { 0% { background: rgba(255,93,115,.35); } 100% { background: transparent; } }
+.rf-text { font-size: 96px; line-height: 1; text-shadow: calc(var(--px) * 2) calc(var(--px) * 2) 0 var(--ink), calc(var(--px) * 4) calc(var(--px) * 4) 0 rgba(0,0,0,.5);
+  animation: stamp 1.9s steps(1) both; }
+.rf-text { background: rgba(7,6,15,.88); padding: 14px 44px 10px;
+  box-shadow: 0 -4px 0 0 currentColor, 0 4px 0 0 currentColor, -4px 0 0 0 currentColor, 4px 0 0 0 currentColor, 8px 10px 0 0 rgba(0,0,0,.5); }
+.result-fx.win .rf-text { color: var(--gold2); }
+.result-fx.loss .rf-text { color: var(--loss); animation-name: drop; }
+.result-fx.draw .rf-text { color: var(--draw); animation-name: slideStamp; }
+@keyframes stamp {
+  0% { transform: scale(3); opacity: 0; } 4% { transform: scale(2); opacity: 1; } 8% { transform: scale(.85); } 12% { transform: scale(1.1); } 16% { transform: scale(1); }
+  30% { transform: translateY(-6px); } 40% { transform: none; } 50% { transform: translateY(-6px); } 60% { transform: none; }
+  85% { opacity: 1; } 92% { opacity: .4; } 100% { opacity: 0; transform: scale(1); }
+}
+@keyframes drop {
+  0% { transform: translateY(-60vh); opacity: 1; } 8% { transform: translateY(-20vh); } 14% { transform: translateY(12px); } 18% { transform: translateY(-8px); } 22% { transform: none; }
+  60% { transform: translateY(6px); } 85% { opacity: 1; transform: translateY(12px); } 100% { opacity: 0; transform: translateY(40px); }
+}
+@keyframes slideStamp {
+  0% { transform: translateX(-60vw); } 12% { transform: translateX(10px); } 16% { transform: none; }
+  85% { opacity: 1; } 100% { opacity: 0; transform: translateX(60vw); }
+}
+.confetti { position: absolute; left: 50%; top: 45%; width: 9px; height: 9px; animation: burst 1.6s steps(12) both; }
+@keyframes burst {
+  0% { transform: translate(0, 0); opacity: 1; }
+  45% { transform: translate(var(--dx), calc(var(--dy) - 180px)); opacity: 1; }
+  100% { transform: translate(calc(var(--dx) * 1.15), calc(var(--dy) + 60px)); opacity: 0; }
+}
+#app.shake { animation: shake .45s steps(9) both; }
+@keyframes shake {
+  0%, 100% { transform: none; } 15% { transform: translate(-9px, 3px); } 30% { transform: translate(8px, -3px); }
+  45% { transform: translate(-6px, 2px); } 60% { transform: translate(5px, -2px); } 75% { transform: translate(-3px, 1px); }
+}
+.sound-ctl { display: flex; gap: 4px; justify-content: center; }
+.sound-ctl button.off { color: var(--muted); text-decoration: line-through; }
+@media (max-width: 560px) { .rb-text { font-size: 32px; } .rf-text { font-size: 64px; } .round-banner { height: 72px; } }
+
 /* Deck pile on the table */
 .comm-line { display: flex; align-items: center; justify-content: center; gap: 22px; flex-wrap: wrap; }
 .deck { display: flex; flex-direction: column; align-items: center; gap: 10px; }
@@ -193,8 +257,8 @@ h3::before { content: '▶ '; font-size: 11px; vertical-align: 2px; }
 .eval-block { text-align: center; margin-top: 6px; } .eval-block .hn { color: var(--gold2); text-shadow: 2px 2px 0 var(--ink); }
 .eval-block .cards-row { margin-top: 4px; min-height: 0; gap: 6px; }
 .banner { font-size: 24px; padding: 4px 26px; background: var(--ink); --bc: currentColor;
-  box-shadow: 0 -3px 0 0 currentColor, 0 3px 0 0 currentColor, -3px 0 0 0 currentColor, 3px 0 0 0 currentColor;
-  animation: pop .4s steps(4) both; }
+  box-shadow: 0 -3px 0 0 currentColor, 0 3px 0 0 currentColor, -3px 0 0 0 currentColor, 3px 0 0 0 currentColor; }
+.banner.pop { animation: pop .4s steps(4) both; animation-delay: .9s; }
 @keyframes pop { from { transform: scale(.6); } to { transform: none; } }
 .banner.win { color: var(--win); } .banner.loss { color: var(--loss); } .banner.draw { color: var(--draw); }
 .hand-panel { background: var(--panel); padding: 12px 12px 18px; margin: var(--px); }
