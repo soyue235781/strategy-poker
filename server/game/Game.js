@@ -5,20 +5,22 @@
  * viewFor(seat) is the only thing that is ever sent to a client.
  */
 const { RULES, STATES } = require('../../shared/constants');
-const { evaluateSubmission, compareResults } = require('../../shared/pokerEvaluator');
+const { evaluateWithBan, compareResults } = require('../../shared/pokerEvaluator');
 const { dealGame, secureShuffle } = require('./Deck');
 const { GameError, assertTransition } = require('../utils/errors');
 
 const S = STATES;
 const TRANSITIONS = {
-  [S.ROUND_START]: [S.CARD_SELECTION],
+  [S.ROUND_START]: [S.BAN_SELECTION],
+  [S.BAN_SELECTION]: [S.CARD_SELECTION], // only once BOTH players confirmed a ban
   [S.CARD_SELECTION]: [S.WAITING_FOR_OPPONENT],
   [S.WAITING_FOR_OPPONENT]: [S.REVEAL],
   [S.REVEAL]: [S.ROUND_RESULT],
   [S.ROUND_RESULT]: [S.ROUND_START, S.GAME_OVER],
   [S.GAME_OVER]: [],
 };
-const ACTIVE = [S.CARD_SELECTION, S.WAITING_FOR_OPPONENT, S.REVEAL, S.ROUND_RESULT, S.GAME_OVER];
+const ACTIVE = [S.BAN_SELECTION, S.CARD_SELECTION, S.WAITING_FOR_OPPONENT, S.REVEAL, S.ROUND_RESULT, S.GAME_OVER];
+const BANS_OPEN = [S.CARD_SELECTION, S.WAITING_FOR_OPPONENT, S.REVEAL, S.ROUND_RESULT, S.GAME_OVER];
 
 class Game {
   constructor({ shuffle = secureShuffle } = {}) {
@@ -28,6 +30,8 @@ class Game {
     this.round = 0;
     this.scores = [0, 0];
     this.pending = [null, null]; // private: submitted-but-unrevealed card ids
+    // bans[seat] = community card id that `seat` banned for its OPPONENT. Private until both confirmed.
+    this.bans = [null, null];
     this.nextReady = [false, false];
     this.history = []; // public once recorded
     this.bestHands = [null, null];
@@ -45,8 +49,28 @@ class Game {
     // state is ROUND_START here (initial) or set by nextRound
     this.round += 1;
     this.pending = [null, null];
+    this.bans = [null, null];
     this.nextReady = [false, false];
-    this._transition(S.CARD_SELECTION);
+    this._transition(S.BAN_SELECTION);
+  }
+
+  /**
+   * Confirm a ban: one of THIS round's community cards that the opponent may not use.
+   * Final once accepted (no change / cancel). Both may ban the same card.
+   * Returns { open: boolean } — true when both bans are in and card selection begins.
+   */
+  ban(seat, cardId) {
+    if (this.state !== S.BAN_SELECTION) throw new GameError('BAD_PHASE', 'Not in ban selection');
+    if (this.bans[seat]) throw new GameError('ALREADY_BANNED', 'Ban already confirmed this round');
+    if (typeof cardId !== 'string' || !this.currentCommunity().some((c) => c.id === cardId)) {
+      throw new GameError('BAD_BAN', 'Ban must be one of this round\'s community cards');
+    }
+    this.bans[seat] = cardId;
+    if (this.bans[0] && this.bans[1]) {
+      this._transition(S.CARD_SELECTION);
+      return { open: true };
+    }
+    return { open: false };
   }
 
   currentCommunity() {
@@ -57,6 +81,7 @@ class Game {
 
   /** Submit 2 personal cards. Returns { revealed: boolean }. */
   submit(seat, cardIds) {
+    if (this.state === S.BAN_SELECTION) throw new GameError('BAN_PHASE', 'Confirm bans before submitting cards');
     if (this.state !== S.CARD_SELECTION && this.state !== S.WAITING_FOR_OPPONENT) throw new GameError('BAD_PHASE', 'Cannot submit now');
     if (this.pending[seat]) throw new GameError('ALREADY_SUBMITTED', 'Already submitted this round');
     if (!Array.isArray(cardIds) || cardIds.length !== RULES.SUBMIT_COUNT) throw new GameError('BAD_SUBMISSION', 'Submit exactly 2 cards');
@@ -77,7 +102,9 @@ class Game {
     this._transition(S.REVEAL);
     const community = this.currentCommunity();
     const submitted = [0, 1].map((seat) => this.pending[seat].map((id) => this.hands[seat].find((c) => c.id === id)));
-    const evals = submitted.map((cards) => evaluateSubmission(cards, community));
+    // Each seat is judged on its own usable community: 4 minus the card the OPPONENT banned.
+    const bans = this.bans.slice();
+    const evals = submitted.map((cards, seat) => evaluateWithBan(cards, community, bans[1 - seat]));
     const cmp = compareResults(evals[0], evals[1]);
     const winner = cmp > 0 ? 0 : cmp < 0 ? 1 : null;
 
@@ -88,7 +115,7 @@ class Game {
       const prev = this.bestHands[seat];
       if (!prev || compareResults(evals[seat], prev) > 0) this.bestHands[seat] = evals[seat];
     }
-    this.history.push({ round: this.round, community, submitted, evals, winner });
+    this.history.push({ round: this.round, community, bans, submitted, evals, winner });
     this.pending = [null, null];
     this._transition(S.ROUND_RESULT);
 
@@ -119,6 +146,7 @@ class Game {
   forfeit(seat) {
     if (this.isOver()) return;
     this.pending = [null, null];
+    this.bans = [null, null];
     this.forfeitBy = seat;
     this.winner = 1 - seat;
     this.state = S.GAME_OVER;
@@ -130,8 +158,9 @@ class Game {
     const rel = (rec) => ({
       round: rec.round,
       community: rec.community,
-      me: { cards: rec.submitted[seat], eval: rec.evals[seat] },
-      opponent: { cards: rec.submitted[opp], eval: rec.evals[opp] },
+      // banned = the card this side banned (so the OTHER side could not use it)
+      me: { cards: rec.submitted[seat], eval: rec.evals[seat], banned: rec.bans[seat] },
+      opponent: { cards: rec.submitted[opp], eval: rec.evals[opp], banned: rec.bans[opp] },
       outcome: rec.winner === null ? 'draw' : rec.winner === seat ? 'win' : 'loss',
     });
     const history = this.history.map(rel);
@@ -153,6 +182,12 @@ class Game {
       hand: this.hands[seat].slice(),
       community: ACTIVE.includes(this.state) ? this.currentCommunity() : [],
       mySubmission: this.pending[seat] ? this.pending[seat].slice() : null,
+      // Ban info. The opponent's target is only included once BOTH bans are confirmed.
+      ban: {
+        mine: this.bans[seat], // my confirmed ban (null = not yet confirmed)
+        opponentConfirmed: !!this.bans[opp], // boolean only during selection
+        opponent: BANS_OPEN.includes(this.state) ? this.bans[opp] : null,
+      },
       opponent: {
         cardsLeft: this.hands[opp].length,
         hasJoker: this.hands[opp].some((c) => c.type === 'joker'),

@@ -100,7 +100,20 @@
   /** Compare two evaluateSubmission results. */
   const compareResults = (a, b) => compareValues(a, b);
 
-  const api = { evaluateFive, evaluateSubmission, compareValues, compareResults, combinations5, HAND_RANKS: C.HAND_RANKS };
+  /**
+   * Ban rule: the community cards a player may use = this round's 4 minus the one the
+   * OPPONENT banned (a card I banned myself stays usable for me). Always 3 cards.
+   */
+  function usableCommunity(community, bannedByOpponent) {
+    return community.filter((c) => c.id !== bannedByOpponent);
+  }
+
+  /** Round evaluation under the ban rule: usable community (3) + personal (2) = exactly 5 cards. */
+  function evaluateWithBan(personal, community, bannedByOpponent) {
+    return evaluateSubmission(personal, usableCommunity(community, bannedByOpponent));
+  }
+
+  const api = { evaluateFive, evaluateSubmission, evaluateWithBan, usableCommunity, compareValues, compareResults, combinations5, HAND_RANKS: C.HAND_RANKS };
   if (isNode) module.exports = api;
   else { root.SP = root.SP || {}; root.SP.pokerEvaluator = api; }
 })(typeof globalThis !== 'undefined' ? globalThis : this);

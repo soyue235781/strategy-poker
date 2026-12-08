@@ -7,6 +7,7 @@
   const RULES = Object.freeze({
     TOTAL_ROUNDS: 7,
     COMMUNITY_PER_ROUND: 4,
+    BANS_PER_ROUND: 1, // community cards each player bans for the opponent (4 - 1 = 3 usable)
     NORMAL_PER_PLAYER: 12,
     SUBMIT_COUNT: 2,
     JOKER_COUNT: 2,
@@ -41,6 +42,7 @@
     LOBBY: 'LOBBY',
     READY: 'READY',
     ROUND_START: 'ROUND_START',
+    BAN_SELECTION: 'BAN_SELECTION', // each player picks 1 community card the opponent may not use
     CARD_SELECTION: 'CARD_SELECTION',
     WAITING_FOR_OPPONENT: 'WAITING_FOR_OPPONENT',
     REVEAL: 'REVEAL',

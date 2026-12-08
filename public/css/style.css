@@ -370,3 +370,35 @@ table.res th { color: var(--ink); background: var(--gold); font-weight: normal; 
   .code-box { font-size: 30px; }
   .logo .mark { font-size: 26px; }
 }
+
+/* ---------- Community card BAN ---------- */
+.comm-slot { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.comm-slot.small { display: inline-flex; }
+.comm-row.ban-picking .card { cursor: pointer; }
+.comm-row.ban-picking .card:hover { transform: translateY(calc(var(--px) * -2)); --bc: var(--loss); }
+.comm-slot.ban-pick .card, .comm-slot.ban-mine .card { --bc: var(--loss); }
+/* banned FOR ME (opponent's ban, or both): darkened + red X */
+.comm-slot.ban-opp .card::before, .comm-slot.ban-both .card::before { content: ''; position: absolute; inset: 0; background: rgba(12, 6, 22, .6); z-index: 1; pointer-events: none; }
+.comm-slot.ban-both .ban-stamp { top: 22%; }
+.ban-x { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 46px; line-height: 1;
+  color: var(--loss); text-shadow: 3px 3px 0 var(--ink); pointer-events: none; z-index: 2; }
+.card.small .ban-x { font-size: 28px; }
+.ban-stamp { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(-14deg); padding: 1px 6px;
+  font-size: 18px; letter-spacing: .1em; color: var(--loss); background: rgba(20, 8, 16, .85); pointer-events: none; z-index: 2;
+  box-shadow: 0 -3px 0 0 var(--loss), 0 3px 0 0 var(--loss), -3px 0 0 0 var(--loss), 3px 0 0 0 var(--loss); }
+.card.small .ban-stamp { font-size: 10px; padding: 0 3px; }
+.ban-x.reveal, .ban-stamp.reveal { animation: banStamp .35s steps(4) both; }
+.comm-slot:nth-child(2) .reveal { animation-delay: .06s; } .comm-slot:nth-child(3) .reveal { animation-delay: .12s; } .comm-slot:nth-child(4) .reveal { animation-delay: .18s; }
+@keyframes banStamp { 0% { opacity: 0; scale: 2.2; } 60% { opacity: 1; scale: .9; } 100% { opacity: 1; scale: 1; } }
+.ban-tag { font-size: 12px; padding: 0 5px; max-width: calc(var(--cw) + 24px); text-align: center; line-height: 1.3; background: var(--ink); }
+.ban-mine .ban-tag { color: #ffb3bd; }
+.ban-opp .ban-tag, .ban-both .ban-tag { color: var(--ink); background: var(--loss); }
+.ban-note { color: #ffb3bd; }
+button.ban-btn { background: var(--loss); --bc: var(--ink); color: var(--ink); }
+button.ban-btn:hover:not(:disabled) { background: #ff8a9a; }
+.hist .ban-line { color: var(--muted); font-size: 12px; }
+@media (max-width: 560px) {
+  .ban-tag { font-size: 10px; padding: 0 3px; }
+  .ban-x { font-size: 34px; }
+  .ban-stamp { font-size: 13px; }
+}

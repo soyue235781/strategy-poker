@@ -87,6 +87,12 @@ test('bot: every difficulty returns two distinct owned cards, quickly', () => {
     assert.notEqual(ids[0], ids[1]);
     ids.forEach((id) => assert.ok(v.hand.some((c) => c.id === id)));
   }
+  // Ban choice: always one of this round's community cards.
+  for (const d of ['easy', 'normal', 'hard']) {
+    const v = g.viewFor(1);
+    const banId = bot.chooseBan(v, d);
+    assert.ok(v.community.some((c) => c.id === banId), `${d} banned ${banId}`);
+  }
   // The pool the bot reasons over excludes everything it has seen.
   const pool = bot.unseenPool(g.viewFor(1));
   const seen = new Set(g.viewFor(1).hand.concat(g.viewFor(1).community).map((c) => c.id));
@@ -139,7 +145,12 @@ async function rankedPair(na, nb) {
 async function playHuman(a, b) {
   for (let guard = 0; guard < 30 && a.view.game.state !== 'GAME_OVER'; guard++) {
     const st = a.view.game.state;
-    if (st === 'CARD_SELECTION' || st === 'WAITING_FOR_OPPONENT') {
+    if (st === 'BAN_SELECTION') {
+      if (!a.view.game.ban.mine) await a.emit('game:ban', { cardId: a.view.game.community[0].id });
+      await b.until((x) => x.view.game.state === 'BAN_SELECTION' || x.view.game.state === 'CARD_SELECTION');
+      if (b.view.game.state === 'BAN_SELECTION' && !b.view.game.ban.mine) await b.emit('game:ban', { cardId: b.view.game.community[2].id });
+      await a.until((x) => x.view.game.state !== 'BAN_SELECTION');
+    } else if (st === 'CARD_SELECTION' || st === 'WAITING_FOR_OPPONENT') {
       if (!a.view.game.mySubmission) await a.emit('game:submit', { cardIds: pick2(a) });
       await b.until((x) => x.view.game.opponent.submitted || x.view.game.state === 'ROUND_RESULT');
       if (!b.view.game.mySubmission && b.view.game.state !== 'ROUND_RESULT' && b.view.game.state !== 'GAME_OVER') await b.emit('game:submit', { cardIds: pick2(b) });
@@ -217,6 +228,7 @@ test('AI match: bot plays a whole game by itself, accepts rematch, nothing is re
   assert.equal((await b.emit('ai:start', { nickname: 'P', practice: true })).error, 'BAD_INPUT');
   for (let guard = 0; guard < 30 && a.view.game.state !== 'GAME_OVER'; guard++) {
     const st = a.view.game.state;
+    if (st === 'BAN_SELECTION') { if (!a.view.game.ban.mine) await a.emit('game:ban', { cardId: a.view.game.community[3].id }); await a.until((x) => x.view.game.state !== 'BAN_SELECTION'); continue; }
     if ((st === 'CARD_SELECTION' || st === 'WAITING_FOR_OPPONENT') && !a.view.game.mySubmission) await a.emit('game:submit', { cardIds: pick2(a) });
     else if (st === 'ROUND_RESULT') { const rd = a.view.game.round; await a.emit('game:next', {}); await a.until((x) => x.view.game.round !== rd || x.view.game.state === 'GAME_OVER'); continue; }
     await a.until((x) => ['ROUND_RESULT', 'GAME_OVER'].includes(x.view.game.state));
@@ -224,7 +236,7 @@ test('AI match: bot plays a whole game by itself, accepts rematch, nothing is re
   assert.equal(a.view.game.state, 'GAME_OVER');
   await a.until((x) => x.view.players[1].rematch);
   await a.emit('game:rematch', {});
-  await a.until((x) => x.view.game.state === 'CARD_SELECTION' && x.view.game.round === 1);
+  await a.until((x) => x.view.game.state === 'BAN_SELECTION' && x.view.game.round === 1);
   assert.equal(srv.store.games.length, before);
   await a.emit('room:leave', {});
   assert.equal(srv.manager.get(r.code), null, 'AI room removed when the human leaves');

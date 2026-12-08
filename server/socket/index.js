@@ -84,7 +84,10 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
     if (!b || !g || room.botTimer || manager.get(room.code) !== room) return;
     const seat = room.seatOf(b.pid);
     let action = null; let delay = 0;
-    if ((g.state === 'CARD_SELECTION' || g.state === 'WAITING_FOR_OPPONENT') && !g.pending[seat]) {
+    if (g.state === 'BAN_SELECTION' && !g.bans[seat]) {
+      action = () => room.ban(b.pid, bot.chooseBan(g.viewFor(seat), b.difficulty));
+      delay = botDelay[0] * 0.6 + Math.random() * (botDelay[1] - botDelay[0]) * 0.5;
+    } else if ((g.state === 'CARD_SELECTION' || g.state === 'WAITING_FOR_OPPONENT') && !g.pending[seat]) {
       action = () => room.submit(b.pid, bot.choose(g.viewFor(seat), b.difficulty));
       delay = botDelay[0] + Math.random() * (botDelay[1] - botDelay[0]);
     } else if (g.state === 'ROUND_RESULT' && !g.nextReady[seat]) {
@@ -312,6 +315,7 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
     // ----- game -----
     on('room:ready', (p, { room, player }) => room.setReady(player.pid, p.ready !== false));
     on('room:start', (p, { room, player }) => room.startGame(player.pid));
+    on('game:ban', (p, { room, player }) => room.ban(player.pid, p.cardId));
     on('game:submit', (p, { room, player }) => room.submit(player.pid, p.cardIds));
     on('game:next', (p, { room, player }) => room.nextRound(player.pid));
     on('game:rematch', (p, { room, player }) => room.rematch(player.pid));

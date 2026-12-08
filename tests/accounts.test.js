@@ -47,7 +47,12 @@ async function playOut(a, b) {
   for (let guard = 0; guard < 20; guard++) {
     const g = a.view.game;
     if (g.state === 'GAME_OVER') break;
-    if (g.state === 'CARD_SELECTION') {
+    if (g.state === 'BAN_SELECTION') {
+      if (!g.ban.mine) await a.emit('game:ban', { cardId: g.community[0].id });
+      await b.until((c) => c.view.game.state === 'BAN_SELECTION' || c.view.game.state === 'CARD_SELECTION');
+      if (b.view.game.state === 'BAN_SELECTION' && !b.view.game.ban.mine) await b.emit('game:ban', { cardId: b.view.game.community[1].id });
+      await a.until((c) => c.view.game.state === 'CARD_SELECTION');
+    } else if (g.state === 'CARD_SELECTION') {
       await a.emit('game:submit', { cardIds: a.view.game.hand.slice(0, 2).map((c) => c.id) });
       await b.until((c) => c.view.game.state === 'CARD_SELECTION' || c.view.game.state === 'WAITING_FOR_OPPONENT');
       await b.emit('game:submit', { cardIds: b.view.game.hand.slice(0, 2).map((c) => c.id) });
@@ -113,7 +118,7 @@ test('quick match: two queued players are seated and the game starts; cancel wor
   await b.until((x) => x.found && x.view && x.view.game);
   assert.equal(a.found.code, b.found.code);
   assert.notEqual(a.found.token, b.found.token);
-  assert.equal(a.view.state, 'CARD_SELECTION');
+  assert.equal(a.view.state, 'BAN_SELECTION');
   assert.deepEqual(a.view.players.map((p) => p.nickname).sort(), ['Ann', 'Ben']);
   // Tokens are private: neither client ever received the other's.
   assert.ok(!a.raw.some((m) => m.includes(b.found.token)));
@@ -145,7 +150,7 @@ test('stats: a finished game is recorded once for logged-in players only', async
 
   // Rematch → second game counted separately, first one not double-counted.
   await a.emit('game:rematch', {}); await b.emit('game:rematch', {});
-  await a.until((x) => x.view.game.state === 'CARD_SELECTION');
+  await a.until((x) => x.view.game.state === 'BAN_SELECTION');
   assert.equal((await a.emit('account:profile', {})).profile.stats.games, 1);
   await playOut(a, b);
   await a.until((x) => x.profile && x.profile.stats.games === 2);

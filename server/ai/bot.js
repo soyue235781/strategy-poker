@@ -1,6 +1,6 @@
 'use strict';
 /*
- * AI opponent. It decides ONLY from its own seat view (Game.viewFor(seat)) — the same
+ * AI opponent (also picks its community-card ban each round). It decides ONLY from its own seat view (Game.viewFor(seat)) — the same
  * information a human player gets — so it never sees the opponent's hand or future cards.
  *
  *  easy   : mostly random pairs, sometimes the strongest-looking pair.
@@ -11,7 +11,7 @@
  * the game nears its end, so strong cards are saved early and spent when they matter.
  */
 const { createNormalCards } = require('../../shared/cards');
-const { evaluateSubmission, compareResults } = require('../../shared/pokerEvaluator');
+const { evaluateSubmission, compareResults, usableCommunity } = require('../../shared/pokerEvaluator');
 
 const NORMALS = createNormalCards();
 const SPECIAL = { joker: { id: 'JOKER_X', type: 'joker' }, mirror: { id: 'MIRROR_X', type: 'mirror' } };
@@ -66,11 +66,34 @@ function bestEval(hand, community) {
   return best;
 }
 
-/** Choose two card ids to submit. */
+/**
+ * Choose which community card to ban for the opponent.
+ * easy: random. normal/hard: the card whose removal hurts the opponent's estimated best hand most.
+ */
+function chooseBan(view, difficulty = 'normal', rng = Math.random) {
+  const cfg = DIFFICULTY[difficulty] || DIFFICULTY.normal;
+  const comm = view.community;
+  if (!cfg.samples) return comm[Math.floor(rng() * comm.length)].id;
+  const pool = unseenPool(view);
+  const score = comm.map(() => 0); // lower = opponent weaker with this ban
+  for (let s = 0; s < cfg.samples; s++) {
+    const opp = sampleOpponent(view, pool, rng);
+    const bests = comm.map((c) => bestEval(opp, usableCommunity(comm, c.id)));
+    // rank the 4 options within this sample (0 = weakest opponent hand)
+    comm.forEach((_, i) => { score[i] += bests.filter((b) => compareResults(bests[i], b) > 0).length; });
+  }
+  let bi = 0;
+  score.forEach((v, i) => { if (v + (cfg.noise ? rng() * cfg.noise * 4 : 0) < score[bi]) bi = i; });
+  return comm[bi].id;
+}
+
+/** Choose two card ids to submit (after bans are revealed). */
 function choose(view, difficulty = 'normal', rng = Math.random) {
   const cfg = DIFFICULTY[difficulty] || DIFFICULTY.normal;
   const pairs = pairsOf(view.hand);
-  const community = view.community;
+  const ban = view.ban || {};
+  const community = usableCommunity(view.community, ban.opponent); // what I may use
+  const oppCommunity = usableCommunity(view.community, ban.mine); // what the opponent may use
   const evals = pairs.map((p) => evaluateSubmission(p, community));
 
   if (!cfg.samples) {
@@ -85,7 +108,7 @@ function choose(view, difficulty = 'normal', rng = Math.random) {
   // Estimate the opponent's best possible submission this round, several times.
   const pool = unseenPool(view);
   const opp = [];
-  for (let s = 0; s < cfg.samples; s++) opp.push(bestEval(sampleOpponent(view, pool, rng), community));
+  for (let s = 0; s < cfg.samples; s++) opp.push(bestEval(sampleOpponent(view, pool, rng), oppCommunity));
 
   const roundsAfter = view.totalRounds - view.round;
   const myScore = view.scores.me; const oppScore = view.scores.opponent;
@@ -103,4 +126,4 @@ function choose(view, difficulty = 'normal', rng = Math.random) {
   return pick.map((c) => c.id);
 }
 
-module.exports = { choose, DIFFICULTY, unseenPool };
+module.exports = { choose, chooseBan, DIFFICULTY, unseenPool };

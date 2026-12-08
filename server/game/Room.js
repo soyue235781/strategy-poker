@@ -88,6 +88,13 @@ class Room {
     this.touch();
   }
 
+  ban(pid, cardId) {
+    if (!this.game) throw new GameError('BAD_PHASE', 'No game running');
+    const r = this.game.ban(this.seatOf(pid), cardId);
+    this.touch();
+    return r;
+  }
+
   submit(pid, cardIds) {
     if (!this.game) throw new GameError('BAD_PHASE', 'No game running');
     const r = this.game.submit(this.seatOf(pid), cardIds);

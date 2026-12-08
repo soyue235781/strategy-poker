@@ -37,7 +37,7 @@
     BAD_NICKNAME: '닉네임은 1~12자로 입력하세요.', ROOM_NOT_FOUND: '방을 찾을 수 없습니다.', ROOM_FULL: '방이 가득 찼습니다.',
     GAME_IN_PROGRESS: '이미 게임이 진행 중입니다.', NOT_READY: '양측 모두 준비해야 합니다.', NOT_HOST: '방장만 시작할 수 있습니다.',
     NEED_OPPONENT: '상대방을 기다리는 중입니다.', ALREADY_SUBMITTED: '이미 제출했습니다.', CARD_NOT_OWNED: '보유하지 않은 카드입니다.',
-    BAD_SUBMISSION: '카드 2장을 정확히 선택하세요.', BAD_PHASE: '지금은 할 수 없는 행동입니다.', SESSION_INVALID: '세션이 만료되었습니다.',
+    BAD_SUBMISSION: '카드 2장을 정확히 선택하세요.', BAN_PHASE: '먼저 밴을 확정하세요.', ALREADY_BANNED: '이미 밴을 확정했습니다.', BAD_BAN: '이번 라운드 중앙 카드만 밴할 수 있습니다.', BAD_PHASE: '지금은 할 수 없는 행동입니다.', SESSION_INVALID: '세션이 만료되었습니다.',
     RATE_LIMIT: '요청이 너무 많습니다. 잠시 후 다시 시도하세요.', ALREADY_IN_ROOM: '이미 방에 입장해 있습니다.',
     IN_QUEUE: '매칭 대기를 먼저 취소하세요.', LOGIN_REQUIRED: '랭크 게임은 Google 로그인 후 이용할 수 있습니다.',
     ALREADY_QUEUED: '다른 창에서 이미 랭크 매칭 중입니다.', NO_REMATCH: '랭크 게임은 재대결이 없습니다.', OPPONENT_LEFT: '상대방이 나갔습니다.', AUTH_FAILED: 'Google 로그인에 실패했습니다.', AUTH_EXPIRED: '로그인이 만료되었습니다. 다시 로그인하세요.',
@@ -282,8 +282,11 @@
     openModal('게임 규칙', h('div', null,
       h('ul', null,
         li('총 56장: 일반 52장 + 조커 2장 + 미러 2장. 각 플레이어는 일반 12장 + 조커 1 + 미러 1 = 14장을 받고, 남은 일반 28장이 공용 덱입니다.'),
-        li('매 라운드 공용 카드 4장이 공개되고, 각자 개인 카드 2장을 비공개로 제출합니다. 제출 후에는 변경할 수 없습니다.'),
-        li('양측이 모두 제출하면 동시에 공개되고, 공용 4장 + 개인 2장 중 최적의 5장으로 족보를 겨룹니다.'),
+        li('매 라운드 공용 카드 4장이 공개됩니다.'),
+        li('밴: 각자 공용 카드 1장을 비공개로 골라 확정합니다. 고른 카드는 상대방만 사용할 수 없고, 나는 그대로 사용할 수 있습니다. 같은 카드를 서로 밴해도 됩니다. 확정 후에는 바꿀 수 없고, 양측이 모두 확정하면 동시에 공개됩니다.'),
+        li('그다음 각자 개인 카드 2장을 비공개로 제출합니다. 제출 후에는 변경할 수 없습니다.'),
+        li('양측이 모두 제출하면 동시에 공개되고, 각자 밴되지 않은 공용 카드 3장 + 개인 카드 2장 = 5장으로 족보를 겨룹니다.'),
+        li('밴된 공용 카드도 공개·소모된 카드라 이후 라운드에 다시 나오지 않습니다.'),
         li('라운드 승리 1점, 패배/무승부 0점. 베팅·칩은 없습니다. 사용한 카드는 이후 라운드에 다시 쓸 수 없습니다.'),
         li('조커: 가장 높은 족보를 만드는 일반 카드(52종 중 하나)로 자동 변환됩니다.'),
         li('미러: 함께 제출한 나머지 개인 카드 1장의 숫자·문양을 복제합니다. 조커와 함께 내면 조커의 변환 결과를 복제합니다.'),
@@ -413,8 +416,12 @@
     if (g.mySubmission) cards = g.mySubmission.map((id) => g.hand.find((c) => c.id === id)).filter(Boolean);
     else if (selected.length === 2) cards = selected.map((id) => g.hand.find((c) => c.id === id));
     let active = -1;
-    if (cards && cards.length === 2 && g.community.length) {
-      const res = E.evaluateSubmission(cards, g.community);
+    const oppBan = g.ban && g.ban.opponent; // community card I may NOT use this round
+    if (g.state === 'BAN_SELECTION') {
+      box.append(h('p', { class: 'note', text: '밴 결과가 공개되면, 상대가 밴한 중앙 카드를 제외하고 예상 족보를 계산합니다.' }));
+    } else if (cards && cards.length === 2 && g.community.length) {
+      // Same rule as the server: my usable community (4 − opponent's ban) + my 2 cards.
+      const res = E.evaluateWithBan(cards, g.community, oppBan);
       active = res.category;
       box.append(h('div', { class: 'preview-name', text: res.nameKo }),
         h('div', { class: 'note', text: `전체 ${res.total}개 중 ${res.order}위` }),
@@ -423,10 +430,13 @@
       const t = res.transforms;
       if (t.joker) box.append(h('div', { class: 'trans', text: t.joker.used ? `조커 → ${cardText(t.joker.as)} (자동 변환)` : '조커: 족보에 사용되지 않음' }));
       if (t.mirror) box.append(h('div', { class: 'trans', text: t.mirror.used ? `미러 → ${cardText(t.mirror.as)} 복제` : '미러: 족보에 사용되지 않음' }));
-      box.append(h('div', { class: 'sub-label', text: '사용되지 않는 카드' }),
-        h('div', { class: 'preview-cards' }, res.unused.map((rc) => resolvedCard(rc, { small: true, dim: true }))));
+      const bannedCard = oppBan && g.community.find((c) => c.id === oppBan);
+      if (bannedCard) {
+        box.append(h('div', { class: 'sub-label', text: '✖ 상대가 밴한 중앙 카드 (사용 불가)' }),
+          h('div', { class: 'preview-cards' }, CardView.create(bannedCard, { small: true, dim: true })));
+      }
     } else {
-      box.append(h('p', { class: 'note', text: '개인 카드 2장을 선택하면 현재 공용 카드와 조합한 예상 족보가 표시됩니다.' }));
+      box.append(h('p', { class: 'note', text: '개인 카드 2장을 선택하면, 사용 가능한 중앙 카드 3장과 조합한 예상 족보가 표시됩니다.' }));
     }
     box.append(h('h3', { text: '족보 순위표' }), handTable(active));
     return box;
@@ -454,6 +464,38 @@
       lg('rgba(108,140,255,.4)', '내가 보유'), lg('rgba(212,175,106,.5)', '현재 라운드 공용 카드'), lg('#0003', '사용됨 (공개 기록)'), lg('var(--bg2)', '미공개 (상대 패 / 미래 공용 덱 여부는 알 수 없음)')));
   }
 
+  // ---------- ban selection (tentative pick lives in this tab until confirmed) ----------
+  // Kept in sessionStorage so a refresh / reconnect during BAN_SELECTION restores the pick.
+  const banKeyOf = (v) => `${v.code}:${v.game.round}`;
+  function getBanPick(v) {
+    try { const s = JSON.parse(store.get('sessionStorage', 'sp_banpick')); return s && s.key === banKeyOf(v) ? s.id : null; } catch (e) { return null; }
+  }
+  function setBanPick(v, id) { store.set('sessionStorage', 'sp_banpick', JSON.stringify({ key: banKeyOf(v), id })); }
+
+  // ---------- ban markers ----------
+  /** How a community card is affected this round, from MY point of view. */
+  function banState(id, myBan, oppBan) {
+    const mine = id === myBan; const theirs = id === oppBan;
+    if (mine && theirs) return { cls: 'ban-both', label: '⛔✖ 양측 사용 불가' };
+    if (theirs) return { cls: 'ban-opp', label: '✖ 내 사용 불가' };
+    if (mine) return { cls: 'ban-mine', label: '⛔ 상대 사용 불가' };
+    return null;
+  }
+  const banText = (community, id) => { const c = community.find((x) => x.id === id); return c ? cardText(c) : '-'; };
+  /** Wrap a community card with its ban marker (icon + text, not colour alone). */
+  function banWrap(cardEl, id, myBan, oppBan, small, reveal) {
+    const st = banState(id, myBan, oppBan);
+    const wrap = h('div', { class: 'comm-slot' + (small ? ' small' : '') + (st ? ' ' + st.cls : '') }, cardEl);
+    if (st) {
+      // my ban → BAN stamp (card stays usable for me); opponent's ban → red ✖ (card unusable for me)
+      if (st.cls !== 'ban-opp') cardEl.append(h('span', { class: 'ban-stamp' + (reveal ? ' reveal' : ''), text: 'BAN' }));
+      if (st.cls !== 'ban-mine') cardEl.append(h('span', { class: 'ban-x' + (reveal ? ' reveal' : ''), 'aria-hidden': 'true', text: '✖' }));
+      if (!small) wrap.append(h('div', { class: 'ban-tag', text: st.label }));
+      else wrap.title = st.label;
+    }
+    return wrap;
+  }
+
   function historyPanel(g) {
     if (!g.history.length) return h('p', { class: 'note', text: '아직 진행된 라운드가 없습니다.' });
     const label = { win: '승리', loss: '패배', draw: '무승부' };
@@ -461,7 +503,9 @@
       h('div', { class: 'hist' },
         h('div', { class: 'hh' }, h('span', { text: `Round ${rec.round}` }), h('span', { class: rec.outcome, text: label[rec.outcome] })),
         h('div', { class: 't', text: '공용 카드' }),
-        h('div', { class: 'mini' }, rec.community.map((c) => CardView.create(c, { small: true }))),
+        h('div', { class: 'mini' }, rec.community.map((c) => banWrap(CardView.create(c, { small: true }), c.id, rec.me.banned, rec.opponent.banned, true))),
+        h('div', { class: 't ban-line' },
+          `⛔ 내 밴: ${banText(rec.community, rec.me.banned)} · ✖ 상대 밴: ${banText(rec.community, rec.opponent.banned)}`),
         h('div', { class: 't' }, '내 카드: ', h('b', { text: handName(rec.me.eval) })),
         h('div', { class: 'mini' }, rec.me.cards.map((c) => CardView.create(c, { small: true }))),
         h('div', { class: 't' }, '상대 카드: ', h('b', { text: handName(rec.opponent.eval) })),
@@ -476,7 +520,10 @@
     const forfeited = g.result && g.result.forfeit;
     const last = inResult && !forfeited ? g.history[g.history.length - 1] || null : null;
     const submitted = !!g.mySubmission;
-    const canSelect = !inResult && !submitted;
+    const ban = g.ban || {};
+    const banning = g.state === 'BAN_SELECTION';
+    const banPick = banning && !ban.mine ? getBanPick(v) : null;
+    const canSelect = !inResult && !submitted && !banning;
     const handById = new Map(g.hand.map((c) => [c.id, c]));
     const key = g.round + ':' + g.state;
     const animate = inResult && animatedRound !== g.round;
@@ -499,7 +546,9 @@
       h('span', { class: 'stat' }, '남은 카드 ', h('b', { text: o.cardsLeft })),
       h('span', { class: 'chip ' + (o.hasJoker ? 'have' : 'gone'), text: '조커 ' + (o.hasJoker ? '보유' : '소진') }),
       h('span', { class: 'chip ' + (o.hasMirror ? 'have' : 'gone'), text: '미러 ' + (o.hasMirror ? '보유' : '소진') }),
-      h('span', { class: 'chip ' + (o.submitted || inResult ? 'ok' : 'wait'), text: o.submitted || inResult ? '제출 완료' : '선택 중' }),
+      banning
+        ? h('span', { class: 'chip ' + (ban.opponentConfirmed ? 'ok' : 'wait'), text: ban.opponentConfirmed ? '밴 완료' : '밴 선택 중' })
+        : h('span', { class: 'chip ' + (o.submitted || inResult ? 'ok' : 'wait'), text: o.submitted || inResult ? '제출 완료' : '선택 중' }),
       h('span', { class: 'spacer' }),
       GameAudio.controls(),
       h('button', { class: 'ghost small', text: '규칙', onclick: showRules }),
@@ -545,10 +594,24 @@
       anim.resultKey = resultKey;
       if (!anim.fresh) setTimeout(() => showResultFx(last.outcome), FX.RESULT_DELAY_MS);
     }
-    const commRow = h('div', { class: 'cards-row' }, g.community.map((c, i) => {
-      const e = CardView.create(c);
+    // Ban reveal: both bans become visible together, once per round.
+    const banRevealKey = `${v.code}:${g.round}:${ban.opponent || ''}`;
+    const revealNow = !!ban.opponent && anim.banKey !== banRevealKey;
+    if (revealNow) {
+      anim.banKey = banRevealKey;
+      if (!anim.fresh) GameAudio.sfx.banReveal();
+    }
+    const canPickBan = banning && !ban.mine;
+    const myBanShown = ban.mine || banPick; // confirmed, or the tentative pick
+    const commRow = h('div', { class: 'cards-row comm-row' + (canPickBan ? ' ban-picking' : '') }, g.community.map((c, i) => {
+      const e = CardView.create(c, canPickBan ? {
+        onclick: () => { setBanPick(v, c.id); GameAudio.sfx.banPick(); render(); },
+        title: '이 카드를 상대방이 쓰지 못하게 밴',
+      } : {});
       dealAnim(e, anim.commStart, i * DEAL.COMM_STAGGER, DEAL.COMM_DUR);
-      return e;
+      const wrap = banWrap(e, c.id, myBanShown, ban.opponent, false, revealNow && !anim.fresh);
+      if (canPickBan && c.id === banPick) wrap.classList.add('ban-pick');
+      return wrap;
     }));
     const remaining = (g.totalRounds - g.round) * C.RULES.COMMUNITY_PER_ROUND; // not yet revealed
     const deck = h('div', { class: 'deck' + (remaining ? '' : ' empty'), title: '공용 덱' },
@@ -561,8 +624,10 @@
     } else if (inResult && last) {
       const label = { win: '승리!', loss: '패배', draw: '무승부' }[last.outcome];
       status = h('div', { class: 'banner ' + last.outcome + (animate ? ' pop' : ''), text: label });
-    } else if (submitted) status = h('div', { class: 'note', text: '상대방의 제출을 기다리는 중…' });
-    else status = h('div', { class: 'note', text: '개인 카드 2장을 선택하고 제출하세요.' });
+    } else if (banning && !ban.mine) status = h('div', { class: 'note ban-note', text: '⛔ 상대방이 사용할 수 없는 중앙 카드를 선택하세요' });
+    else if (banning) status = h('div', { class: 'note', text: ban.opponentConfirmed ? '밴 결과 공개 중…' : '상대방의 밴 선택 대기 중…' });
+    else if (submitted) status = h('div', { class: 'note', text: '상대방의 제출을 기다리는 중…' });
+    else status = h('div', { class: 'note', text: '개인 카드 2장을 선택하고 제출하세요. (✖ 표시된 중앙 카드는 사용할 수 없습니다)' });
 
     const actions = [];
     if (g.state === 'ROUND_RESULT') {
@@ -594,18 +659,26 @@
     const hand = h('div', { class: 'hand-panel' },
       h('div', { class: 'hand-head' },
         h('b', { text: `내 카드 (${visible.length}장)` }),
-        h('span', { class: 'count', text: `선택 ${selected.length}/2` }),
+        banning ? h('span', { class: 'count', text: '밴 단계' }) : h('span', { class: 'count', text: `선택 ${selected.length}/2` }),
         h('div', { class: 'seg' },
           h('button', { class: sortMode === 'rank' ? 'on' : '', text: '숫자순', onclick: () => { sortMode = 'rank'; render(); } }),
           h('button', { class: sortMode === 'suit' ? 'on' : '', text: '문양순', onclick: () => { sortMode = 'suit'; render(); } })),
         h('span', { class: 'spacer' }),
-        h('button', {
-          class: 'primary', text: submitted ? '제출 완료' : '카드 제출', disabled: !(canSelect && selected.length === 2),
-          onclick: async () => {
-            const r = await call('game:submit', { cardIds: selected });
-            if (!r.ok) toast(errText(r));
-          },
-        })),
+        banning
+          ? h('button', {
+            class: 'primary ban-btn', text: ban.mine ? '밴 확정됨' : '밴 확정', disabled: !!ban.mine || !banPick,
+            onclick: async () => {
+              const r = await call('game:ban', { cardId: banPick });
+              if (!r.ok) toast(errText(r)); else GameAudio.sfx.banConfirm();
+            },
+          })
+          : h('button', {
+            class: 'primary', text: submitted ? '제출 완료' : '카드 제출', disabled: !(canSelect && selected.length === 2),
+            onclick: async () => {
+              const r = await call('game:submit', { cardIds: selected });
+              if (!r.ok) toast(errText(r));
+            },
+          })),
       handEl);
 
     // ----- sides
@@ -720,7 +793,7 @@
         selected = selected.filter((id) => ids.has(id));
         if (v.game.mySubmission || v.game.state === 'ROUND_RESULT' || v.game.state === 'GAME_OVER') selected = [];
       }
-      if (v.state === 'CARD_SELECTION' && v.game && v.game.round === 1 && v.game.history.length === 0) { showFinal = false; animatedRound = 0; }
+      if ((v.state === 'BAN_SELECTION' || v.state === 'CARD_SELECTION') && v.game && v.game.round === 1 && v.game.history.length === 0) { showFinal = false; animatedRound = 0; }
       render();
     });
     render();

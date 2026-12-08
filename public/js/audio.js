@@ -93,6 +93,15 @@ window.GameAudio = (function () {
     deal() { noise({ dur: 0.07, vol: 0.12, freq: 3000 }); tone({ type: 'triangle', f: 1400, f2: 700, dur: 0.04, vol: 0.06 }); },
     /** card landing on the table */
     place() { tone({ type: 'square', f: 220, f2: 90, dur: 0.07, vol: 0.12 }); noise({ dur: 0.05, vol: 0.1, filter: 'lowpass', freq: 900 }); },
+    /** picking a community card to ban */
+    banPick() { tone({ type: 'square', f: 660, f2: 520, dur: 0.05, vol: 0.07 }); },
+    /** ban locked in */
+    banConfirm() { tone({ type: 'square', f: 330, f2: 140, dur: 0.12, vol: 0.12 }); noise({ dur: 0.06, vol: 0.08, filter: 'lowpass', freq: 1200 }); },
+    /** both bans revealed: two quick red stamps */
+    banReveal() {
+      noise({ dur: 0.07, vol: 0.14, filter: 'lowpass', freq: 1600 }); tone({ type: 'square', f: 196, f2: 98, dur: 0.1, vol: 0.12 });
+      noise({ dur: 0.07, vol: 0.14, filter: 'lowpass', freq: 1600, at: 0.14 }); tone({ type: 'square', f: 233, f2: 110, dur: 0.1, vol: 0.12, at: 0.14 });
+    },
     round() { arp([523, 659, 784, 1047], 0.07, { dur: 0.1, vol: 0.08 }); },
     final() { arp([392, 523, 659, 784, 1047], 0.08, { dur: 0.12, vol: 0.09 }); },
     win() { arp([523, 659, 784], 0.08, { dur: 0.09, vol: 0.1 }); tone({ f: 1047, dur: 0.35, vol: 0.1, at: 0.24 }); tone({ type: 'triangle', f: 523, dur: 0.35, vol: 0.08, at: 0.24 }); },
