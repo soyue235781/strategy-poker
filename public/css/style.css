@@ -101,6 +101,36 @@ h3::before { content: '▶ '; font-size: 11px; vertical-align: 2px; }
 .searching .search-title { color: var(--gold2); font-size: 22px; }
 .searching .search-dots { color: var(--muted); letter-spacing: .3em; animation: searchBlink 1.2s steps(4) infinite; }
 @keyframes searchBlink { 0% { opacity: .25; } 50% { opacity: 1; } 100% { opacity: .25; } }
+.searching .search-mode { color: var(--muted); font-size: 12px; letter-spacing: .25em; }
+.searching.ranked { --bc: #ff5dd0; }
+.searching.ranked .search-mode { color: #ff5dd0; }
+
+/* Mode buttons, ranked card, tiers, leaderboard */
+.mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.mode-grid button { margin: var(--px); }
+button.ranked-btn { background: #3a1a3f; --bc: #ff5dd0; color: #ffd6f4; }
+button.ranked-btn:hover:not(:disabled) { background: #522258; --bc: #ff9be6; }
+.rank-box { width: 100%; background: var(--bg2); padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; align-items: stretch; text-align: left;
+  box-shadow: 0 -3px 0 0 var(--line), 0 3px 0 0 var(--line), -3px 0 0 0 var(--line), 3px 0 0 0 var(--line); }
+.rank-head { display: flex; justify-content: space-between; color: var(--gold); font-size: 13px; letter-spacing: .08em; }
+.rank-main { display: flex; align-items: center; gap: 10px; }
+.rank-main .mmr { font-size: 18px; color: var(--text); }
+.tier-badge { --tc: var(--muted); display: inline-block; padding: 2px 10px; font-size: 16px; color: var(--ink); background: var(--tc);
+  box-shadow: 0 -3px 0 0 var(--ink), 0 3px 0 0 var(--ink), -3px 0 0 0 var(--ink), 3px 0 0 0 var(--ink), inset 0 -3px 0 0 #0004; }
+.tier-badge.small { font-size: 12px; padding: 0 6px; }
+.tier-badge.unranked { background: var(--panel2); color: var(--muted); }
+.tier-legend { display: flex; flex-wrap: wrap; gap: 10px 16px; }
+.board-table tr.me td { background: #3d2e12; color: var(--gold2); }
+.board-table td { vertical-align: middle; }
+.mode-tag { font-size: 12px; padding: 1px 8px; background: var(--panel2); color: var(--muted); letter-spacing: .08em; }
+.mode-tag.ranked { background: #ff5dd0; color: var(--ink); }
+.mode-tag.ai, .mode-tag.practice { background: #6fa8ff; color: var(--ink); }
+.rank-result { display: flex; justify-content: center; align-items: center; gap: 12px; margin: 6px 0 10px; }
+.rank-result .delta { font-size: 22px; color: var(--muted); }
+.rank-result .delta.up { color: var(--win, #5ee07a); }
+.rank-result .delta.down { color: #ff5d73; }
+.rank-result b { color: var(--gold); }
+button.hint-btn { background: #1f3550; --bc: #6fa8ff; color: #cfe2ff; }
 
 /* ---------- Cards ---------- */
 .card {

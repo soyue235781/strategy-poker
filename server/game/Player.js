@@ -22,7 +22,7 @@ class Player {
 
   /** Public info about this player — deliberately excludes token / socketId. */
   toPublic(seat, isHost) {
-    return { seat, nickname: this.nickname, connected: this.connected, ready: this.ready, rematch: this.rematch, isHost };
+    return { seat, nickname: this.nickname, connected: this.connected, ready: this.ready, rematch: this.rematch, isHost, isBot: !!this.isBot, left: !!this.left };
   }
 }
 

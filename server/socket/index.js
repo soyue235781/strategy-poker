@@ -10,8 +10,13 @@
 const { GameError } = require('../utils/errors');
 const { cleanNickname, normalizeRoomCode } = require('../utils/validate');
 const Matchmaker = require('../game/Matchmaker');
+const bot = require('../ai/bot');
+const { RANKED, tierFor, seasonKey, seasonEnd } = require('../../shared/ranked');
 
-function attach(io, manager, { store, verifyGoogle }) {
+const MATCH_MODES = ['quick', 'ranked'];
+const AI_LEVELS = ['easy', 'normal', 'hard'];
+
+function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORFEIT_GRACE_MS, botDelay = [900, 2100] }) {
   const matchmaker = new Matchmaker();
 
   function broadcast(room) {
@@ -26,6 +31,7 @@ function attach(io, manager, { store, verifyGoogle }) {
       const old = io.sockets.sockets.get(player.socketId);
       if (old) { old.data = {}; old.emit('room:kicked'); old.disconnect(true); }
     }
+    clearTimeout(player.forfeitTimer);
     player.socketId = socket.id;
     player.connected = true;
     if (socket.data.userId && !player.userId) player.userId = socket.data.userId;
@@ -34,7 +40,12 @@ function attach(io, manager, { store, verifyGoogle }) {
     socket.join(room.code);
   }
 
-  async function profileOf(userId) { return { stats: await store.stats(userId) }; }
+  // ---------- accounts / ranked ----------
+  async function profileOf(userId) {
+    const season = seasonKey();
+    const [stats, ranked, rank] = await Promise.all([store.stats(userId), store.ranked(userId, season), store.rankOf(userId, season)]);
+    return { stats, ranked: { ...ranked, rank, seasonEnd: seasonEnd() } };
+  }
 
   function pushProfile(socketId, userId) {
     profileOf(userId)
@@ -42,25 +53,72 @@ function attach(io, manager, { store, verifyGoogle }) {
       .catch((err) => console.error('[db] profile', err.message));
   }
 
-  /** Save a finished game's result for the logged-in players, exactly once per game. */
+  /** Save a finished game's result, exactly once per game. AI / practice games are not recorded. */
   function recordIfOver(room) {
     const g = room.game;
     if (!g || !g.isOver() || g.recorded) return;
     g.recorded = true;
+    if (room.mode === 'ai' || room.mode === 'practice') return;
     const userIds = room.players.map((p) => p.userId || null);
     if (!userIds.some(Boolean)) return;
     if (userIds[0] && userIds[0] === userIds[1]) return; // same account on both seats: not counted
-    const seats = room.players.map((p) => ({ socketId: p.socketId, userId: p.userId }));
-    store.recordGame({ userIds, scores: [...g.scores], winnerSeat: g.winner })
-      .then(() => seats.forEach((s) => { if (s.userId && s.socketId) pushProfile(s.socketId, s.userId); }))
-      .catch((err) => console.error('[db] recordGame', err.message));
+    const seats = room.players.map((p) => ({ player: p, userId: p.userId }));
+    const ranked = room.mode === 'ranked' && userIds[0] && userIds[1];
+    const job = store.recordGame({ userIds, scores: [...g.scores], winnerSeat: g.winner, mode: room.mode })
+      .then(() => (ranked ? store.recordRanked({ season: room.season, userIds, winnerSeat: g.winner }) : null))
+      .then((result) => {
+        if (result && manager.get(room.code) === room && room.game === g) { room.rankedResult = result; broadcast(room); }
+        seats.forEach((s) => { if (s.userId && s.player.socketId) pushProfile(s.player.socketId, s.userId); });
+      });
+    job.catch((err) => console.error('[db] record', err.message));
   }
 
   function rememberNickname(socket, nickname) {
     if (socket.data.userId) store.setNickname(socket.data.userId, nickname).catch((err) => console.error('[db] nickname', err.message));
   }
 
-  /** Pair up waiting players: create a room, seat both, mark ready and start immediately. */
+  // ---------- AI ----------
+  function scheduleBot(room) {
+    const b = room.bot;
+    const g = room.game;
+    if (!b || !g || room.botTimer || manager.get(room.code) !== room) return;
+    const seat = room.seatOf(b.pid);
+    let action = null; let delay = 0;
+    if ((g.state === 'CARD_SELECTION' || g.state === 'WAITING_FOR_OPPONENT') && !g.pending[seat]) {
+      action = () => room.submit(b.pid, bot.choose(g.viewFor(seat), b.difficulty));
+      delay = botDelay[0] + Math.random() * (botDelay[1] - botDelay[0]);
+    } else if (g.state === 'ROUND_RESULT' && !g.nextReady[seat]) {
+      action = () => room.nextRound(b.pid); delay = 200;
+    } else if (g.isOver() && !b.rematch) {
+      action = () => room.rematch(b.pid); delay = 600;
+    }
+    if (!action) return;
+    room.botTimer = setTimeout(() => {
+      room.botTimer = null;
+      if (manager.get(room.code) !== room || room.game !== g) return;
+      try { action(); } catch (err) { if (!(err instanceof GameError)) console.error('[bot]', err); }
+      broadcast(room);
+      scheduleBot(room);
+    }, delay);
+  }
+
+  // ---------- ranked forfeit ----------
+  function forfeit(room, player) {
+    const g = room.game;
+    if (!g || g.isOver()) return;
+    g.forfeit(room.seatOf(player.pid));
+    broadcast(room);
+    recordIfOver(room);
+  }
+  function armForfeit(room, player) {
+    if (room.mode !== 'ranked' || !room.game || room.game.isOver()) return;
+    clearTimeout(player.forfeitTimer);
+    player.forfeitTimer = setTimeout(() => {
+      if (manager.get(room.code) === room && !player.connected) forfeit(room, player);
+    }, forfeitGraceMs);
+  }
+
+  // ---------- matchmaking ----------
   function runMatches() {
     for (;;) {
       const pair = matchmaker.takePair((id) => {
@@ -68,7 +126,8 @@ function attach(io, manager, { store, verifyGoogle }) {
         return !!(s && s.connected && s.data.queued && !s.data.code);
       });
       if (!pair) return;
-      const room = manager.create();
+      const mode = pair[0].mode;
+      const room = manager.create({ mode, season: mode === 'ranked' ? seasonKey() : null });
       const sockets = pair.map((e) => io.sockets.sockets.get(e.socketId));
       pair.forEach((e, i) => {
         const player = room.addPlayer(e.nickname);
@@ -77,10 +136,12 @@ function attach(io, manager, { store, verifyGoogle }) {
       });
       room.players.forEach((p) => room.setReady(p.pid, true));
       room.startGame(room.players[0].pid);
-      sockets.forEach((s, i) => s.emit('match:found', { code: room.code, token: room.players[i].token }));
+      sockets.forEach((s, i) => s.emit('match:found', { code: room.code, token: room.players[i].token, mode }));
       broadcast(room);
     }
   }
+  const matchTicker = setInterval(runMatches, 2000); // ranked windows widen over time
+  matchTicker.unref();
 
   io.on('connection', (socket) => {
     socket.data = {};
@@ -104,7 +165,7 @@ function attach(io, manager, { store, verifyGoogle }) {
           }
           const result = (await handler(payload, ctx)) || {};
           reply(ack, { ok: true, ...result });
-          if (ctx.room && manager.get(ctx.room.code)) { broadcast(ctx.room); recordIfOver(ctx.room); }
+          if (ctx.room && manager.get(ctx.room.code)) { broadcast(ctx.room); recordIfOver(ctx.room); scheduleBot(ctx.room); }
         } catch (err) {
           if (!(err instanceof GameError)) console.error('[socket error]', event, err);
           reply(ack, { ok: false, error: err instanceof GameError ? err.code : 'SERVER_ERROR', message: err instanceof GameError ? err.message : 'Server error' });
@@ -129,7 +190,7 @@ function attach(io, manager, { store, verifyGoogle }) {
       const room = manager.get(socket.data.code);
       const player = room && room.playerByPid(socket.data.pid);
       if (player && !player.userId) player.userId = user.id;
-      return { nickname: user.nickname, stats: await store.stats(user.id) };
+      return { nickname: user.nickname, ...(await profileOf(user.id)) };
     }
 
     on('auth:google', async (p) => {
@@ -147,6 +208,7 @@ function attach(io, manager, { store, verifyGoogle }) {
     }, { needRoom: false });
 
     on('auth:logout', async (p) => {
+      if (socket.data.queued) { matchmaker.remove(socket.id); socket.data.queued = false; }
       await store.deleteSession(p.accountToken);
       socket.data.userId = null;
     }, { needRoom: false });
@@ -154,6 +216,17 @@ function attach(io, manager, { store, verifyGoogle }) {
     on('account:profile', async () => {
       if (!socket.data.userId) throw new GameError('NOT_LOGGED_IN', 'Not logged in');
       return { profile: await profileOf(socket.data.userId) };
+    }, { needRoom: false });
+
+    /** Season leaderboard. Only nicknames and ranked numbers — never account ids. */
+    on('rank:board', async () => {
+      const season = seasonKey();
+      const rows = await store.leaderboard(season, 50);
+      const top = rows.map((r, i) => ({
+        rank: i + 1, nickname: r.nickname || '이름 없음', mmr: r.mmr, tier: tierFor(r.mmr).key,
+        wins: r.wins, losses: r.losses, draws: r.draws, isMe: !!socket.data.userId && r.userId === socket.data.userId,
+      }));
+      return { season, seasonEnd: seasonEnd(), top };
     }, { needRoom: false });
 
     // ----- rooms -----
@@ -172,7 +245,7 @@ function attach(io, manager, { store, verifyGoogle }) {
       requireFree();
       const nickname = nicknameFrom(p);
       const room = manager.get(normalizeRoomCode(p.code));
-      if (!room) throw new GameError('ROOM_NOT_FOUND', 'Room not found');
+      if (!room || room.mode !== 'custom') throw new GameError('ROOM_NOT_FOUND', 'Room not found');
       const player = room.addPlayer(nickname);
       bind(socket, room, player);
       rememberNickname(socket, nickname);
@@ -184,22 +257,32 @@ function attach(io, manager, { store, verifyGoogle }) {
       requireFree();
       const room = manager.get(p.code);
       const player = room && room.playerByToken(p.token);
-      if (!room || !player) throw new GameError('SESSION_INVALID', 'Session expired');
+      if (!room || !player || player.left) throw new GameError('SESSION_INVALID', 'Session expired');
       bind(socket, room, player);
       room.touch();
       broadcast(room);
+      scheduleBot(room);
       return { code: room.code, token: player.token };
     }, { needRoom: false });
 
-    // ----- quick match -----
-    on('match:join', (p) => {
+    // ----- matchmaking: quick / ranked -----
+    on('match:join', async (p) => {
       requireFree();
+      const mode = p.mode === undefined ? 'quick' : p.mode;
+      if (!MATCH_MODES.includes(mode)) throw new GameError('BAD_INPUT', 'Unknown mode');
       const nickname = nicknameFrom(p);
-      matchmaker.enqueue({ socketId: socket.id, nickname });
+      const entry = { socketId: socket.id, nickname, mode, userId: socket.data.userId || null };
+      if (mode === 'ranked') {
+        if (!socket.data.userId) throw new GameError('LOGIN_REQUIRED', 'Ranked needs a Google login');
+        if (matchmaker.hasUser('ranked', socket.data.userId)) throw new GameError('ALREADY_QUEUED', 'Already searching in another tab');
+        entry.mmr = (await store.ranked(socket.data.userId, seasonKey())).mmr;
+        if (socket.data.queued || socket.data.code) throw new GameError('IN_QUEUE', 'Already busy'); // changed while awaiting
+      }
+      matchmaker.enqueue(entry);
       socket.data.queued = true;
       rememberNickname(socket, nickname);
       setImmediate(runMatches); // after the ack, so the client sees "searching" before "found"
-      return { queued: true };
+      return { queued: true, mode };
     }, { needRoom: false });
 
     on('match:cancel', () => {
@@ -207,6 +290,24 @@ function attach(io, manager, { store, verifyGoogle }) {
       const wasQueued = !!socket.data.queued;
       socket.data.queued = false;
       return { cancelled: wasQueued };
+    }, { needRoom: false });
+
+    // ----- vs AI / practice -----
+    on('ai:start', (p) => {
+      requireFree();
+      const nickname = nicknameFrom(p);
+      const practice = p.practice === true;
+      const difficulty = practice ? 'easy' : p.difficulty;
+      if (!AI_LEVELS.includes(difficulty)) throw new GameError('BAD_INPUT', 'Unknown difficulty');
+      const room = manager.create({ mode: practice ? 'practice' : 'ai' });
+      const player = room.addPlayer(nickname);
+      room.addBot(difficulty);
+      bind(socket, room, player);
+      room.players.forEach((x) => room.setReady(x.pid, true));
+      room.startGame(player.pid);
+      broadcast(room);
+      scheduleBot(room);
+      return { code: room.code, token: player.token };
     }, { needRoom: false });
 
     // ----- game -----
@@ -218,12 +319,21 @@ function attach(io, manager, { store, verifyGoogle }) {
 
     on('room:leave', (p, { room, player }) => {
       const code = room.code;
-      room.removePlayer(player.pid);
       socket.leave(code);
       delete socket.data.code;
       delete socket.data.pid;
-      if (room.isEmpty()) manager.remove(code);
-      else broadcast(room);
+      if (room.mode === 'custom') {
+        room.removePlayer(player.pid);
+        if (room.isEmpty()) manager.remove(code);
+        return;
+      }
+      // Matched / AI rooms are single-use: leaving a running matched game forfeits it.
+      if (room.isMatched) forfeit(room, player);
+      player.left = true;
+      player.connected = false;
+      player.socketId = null;
+      clearTimeout(player.forfeitTimer);
+      if (room.humans().every((x) => x.left)) manager.remove(code);
     });
 
     socket.on('disconnect', () => {
@@ -234,12 +344,13 @@ function attach(io, manager, { store, verifyGoogle }) {
         player.connected = false;
         player.socketId = null;
         room.touch();
+        armForfeit(room, player);
         broadcast(room);
       }
     });
   });
 
-  return { matchmaker };
+  return { matchmaker, stop: () => clearInterval(matchTicker) };
 }
 
 module.exports = { attach };

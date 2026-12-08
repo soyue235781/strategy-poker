@@ -3,13 +3,22 @@ const { STATES } = require('../../shared/constants');
 const Player = require('./Player');
 const Game = require('./Game');
 const { GameError, assertTransition } = require('../utils/errors');
+const bot = require('../ai/bot');
 
 const S = STATES;
 const LOBBY_TRANSITIONS = { [S.LOBBY]: [S.READY], [S.READY]: [S.LOBBY] };
 
 class Room {
-  constructor(code, { shuffle } = {}) {
+  /**
+   * mode: 'custom' (room code) | 'quick' | 'ranked' (matchmaking) | 'ai' | 'practice' (vs bot)
+   */
+  constructor(code, { shuffle, mode = 'custom', season = null } = {}) {
     this.code = code;
+    this.mode = mode;
+    this.season = season; // ranked: season the game counts for
+    this.rankedResult = null; // ranked: [{before, after, delta}] per seat once recorded
+    this.botTimer = null;
+    this.hintCache = null;
     this.players = []; // max 2; index = seat during a game
     this.lobbyState = S.LOBBY;
     this.game = null;
@@ -30,6 +39,18 @@ class Room {
     this.touch();
     return p;
   }
+
+  /** Seat an AI opponent (server-driven, never has a socket). */
+  addBot(difficulty) {
+    const names = { easy: '쉬움', normal: '보통', hard: '어려움' };
+    const p = this.addPlayer(`AI (${names[difficulty] || difficulty})`);
+    p.isBot = true;
+    p.difficulty = difficulty;
+    p.connected = true;
+    return p;
+  }
+  get bot() { return this.players.find((p) => p.isBot) || null; }
+  get isMatched() { return this.mode === 'quick' || this.mode === 'ranked'; }
 
   playerByPid(pid) { return this.players.find((p) => p.pid === pid) || null; }
   playerByToken(token) { return this.players.find((p) => p.matchesToken(token)) || null; }
@@ -66,6 +87,7 @@ class Room {
     this.game = new Game({ shuffle: this.shuffle });
     this.players.forEach((p) => { p.rematch = false; });
     this.notice = null;
+    this.hintCache = null;
     this.touch();
   }
 
@@ -85,6 +107,8 @@ class Room {
   /** Rematch vote; when both agree a fresh game replaces the finished one. */
   rematch(pid) {
     if (!this.game || !this.game.isOver()) throw new GameError('BAD_PHASE', 'Game is not over');
+    if (this.mode === 'ranked') throw new GameError('NO_REMATCH', 'No rematch in ranked games');
+    if (this.players.some((x) => x.left)) throw new GameError('OPPONENT_LEFT', 'Opponent has left');
     const p = this.playerByPid(pid);
     p.rematch = true;
     if (this.players.length === 2 && this.players.every((x) => x.rematch)) this._newGame();
@@ -105,7 +129,20 @@ class Room {
   }
 
   isEmpty() { return this.players.length === 0; }
-  allDisconnected() { return this.players.every((p) => !p.connected); }
+  allDisconnected() { return this.players.every((p) => p.isBot || !p.connected); }
+  humans() { return this.players.filter((p) => !p.isBot); }
+
+  /** Practice mode: the suggested pair for a seat this round (computed once per round). */
+  hintFor(seat) {
+    if (this.mode !== 'practice' || !this.game) return null;
+    const g = this.game;
+    if (!['CARD_SELECTION', 'WAITING_FOR_OPPONENT'].includes(g.state) || g.pending[seat]) return null;
+    const key = `:`;
+    if (!this.hintCache || this.hintCache.key !== key) this.hintCache = { key, ids: bot.choose(g.viewFor(seat), 'hard') };
+    return this.hintCache.ids;
+  }
+
+  dispose() { clearTimeout(this.botTimer); this.botTimer = null; this.players.forEach((p) => clearTimeout(p.forfeitTimer)); }
 
   /** Everything a given player may know. Never contains tokens or hidden cards. */
   viewFor(pid) {
@@ -116,6 +153,10 @@ class Room {
       you: seat,
       players: this.players.map((p, i) => p.toPublic(i, i === 0)),
       notice: this.notice,
+      mode: this.mode,
+      season: this.season,
+      hint: this.hintFor(seat),
+      ranked: this.rankedResult && seat >= 0 ? this.rankedResult[seat] : null,
       game: this.game ? this.game.viewFor(seat) : null,
     };
   }

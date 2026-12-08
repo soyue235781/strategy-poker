@@ -112,6 +112,18 @@ class Game {
 
   isOver() { return this.state === S.GAME_OVER; }
 
+  /**
+   * Ranked forfeit (leaving / staying disconnected too long). Ends the game at once with the
+   * other seat as winner. This is the only way to reach GAME_OVER outside the normal round flow.
+   */
+  forfeit(seat) {
+    if (this.isOver()) return;
+    this.pending = [null, null];
+    this.forfeitBy = seat;
+    this.winner = 1 - seat;
+    this.state = S.GAME_OVER;
+  }
+
   /** Seat-relative, secret-free snapshot for one player. */
   viewFor(seat) {
     const opp = 1 - seat;
@@ -154,6 +166,7 @@ class Game {
         ? {
             winner: this.winner === null ? 'draw' : this.winner === seat ? 'me' : 'opponent',
             roundsPlayed: this.history.length,
+            forfeit: this.forfeitBy === undefined ? null : this.forfeitBy === seat ? 'me' : 'opponent',
             bestHands: { me: this.bestHands[seat], opponent: this.bestHands[opp] },
           }
         : null,

@@ -20,8 +20,8 @@ class RoomManager {
     throw new Error('Could not allocate room code');
   }
 
-  create() {
-    const room = new Room(this._newCode(), { shuffle: this.shuffle });
+  create(opts = {}) {
+    const room = new Room(this._newCode(), { shuffle: this.shuffle, ...opts });
     this.rooms.set(room.code, room);
     return room;
   }
@@ -31,12 +31,16 @@ class RoomManager {
     return c ? this.rooms.get(c) || null : null;
   }
 
-  remove(code) { this.rooms.delete(code); }
+  remove(code) {
+    const room = this.rooms.get(code);
+    if (room) room.dispose();
+    this.rooms.delete(code);
+  }
 
   /** Drop rooms that are empty or have had every player disconnected for longer than the TTL. */
   sweep(now = Date.now()) {
     for (const [code, room] of this.rooms) {
-      if (room.isEmpty() || (room.allDisconnected() && now - room.lastActivity > this.ttlMs)) this.rooms.delete(code);
+      if (room.isEmpty() || (room.allDisconnected() && now - room.lastActivity > this.ttlMs)) this.remove(code);
     }
   }
 

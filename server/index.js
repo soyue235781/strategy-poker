@@ -8,7 +8,7 @@ const { attach } = require('./socket');
 const { createStore } = require('./accounts/store');
 const { createGoogleVerifier, clientId } = require('./accounts/google');
 
-function createServer({ shuffle, ttlMs, store, verifyGoogle } = {}) {
+function createServer({ shuffle, ttlMs, store, verifyGoogle, forfeitGraceMs, botDelay } = {}) {
   const app = express();
   app.disable('x-powered-by');
   const server = http.createServer(app);
@@ -16,7 +16,7 @@ function createServer({ shuffle, ttlMs, store, verifyGoogle } = {}) {
   const manager = new RoomManager({ shuffle, ttlMs: ttlMs || Number(process.env.ROOM_TTL_MS) || undefined });
   store = store || createStore();
   manager.startSweeper();
-  const { matchmaker } = attach(io, manager, { store, verifyGoogle: verifyGoogle || createGoogleVerifier() });
+  const { matchmaker, stop } = attach(io, manager, { store, verifyGoogle: verifyGoogle || createGoogleVerifier(), forfeitGraceMs, botDelay });
 
   app.get('/healthz', (req, res) => res.json({ ok: true }));
   // Public config for the browser. The Google client ID is public by design.
@@ -25,7 +25,11 @@ function createServer({ shuffle, ttlMs, store, verifyGoogle } = {}) {
   app.use(express.static(path.join(__dirname, '..', 'public')));
 
   const ready = store.init();
-  const close = () => new Promise((resolve) => { manager.stop(); io.close(() => resolve()); }).then(() => store.close());
+  const close = () => new Promise((resolve) => {
+    stop(); manager.stop();
+    for (const code of [...manager.rooms.keys()]) manager.remove(code);
+    io.close(() => resolve());
+  }).then(() => store.close());
   return { app, server, io, manager, store, matchmaker, ready, close };
 }
 
