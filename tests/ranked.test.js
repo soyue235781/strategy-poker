@@ -1,5 +1,5 @@
 'use strict';
-/* Ranked rules, season MMR storage, ranked matches over sockets, forfeits, AI and practice rooms. */
+/* Ranked rules, season MMR storage, ranked matches over sockets, forfeits and AI rooms. */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { io: connect } = require('socket.io-client');
@@ -211,7 +211,10 @@ test('AI match: bot plays a whole game by itself, accepts rematch, nothing is re
   await a.until((x) => x.view && x.view.game);
   assert.equal(a.view.mode, 'ai');
   assert.equal(a.view.players[1].isBot, true);
-  assert.equal(a.view.hint, null, 'no hints outside practice');
+  assert.match(a.view.players[1].nickname, /어려움/);
+  // A "practice" flag is not a separate mode any more: it is just ignored.
+  const b = await mk(null);
+  assert.equal((await b.emit('ai:start', { nickname: 'P', practice: true })).error, 'BAD_INPUT');
   for (let guard = 0; guard < 30 && a.view.game.state !== 'GAME_OVER'; guard++) {
     const st = a.view.game.state;
     if ((st === 'CARD_SELECTION' || st === 'WAITING_FOR_OPPONENT') && !a.view.game.mySubmission) await a.emit('game:submit', { cardIds: pick2(a) });
@@ -225,17 +228,4 @@ test('AI match: bot plays a whole game by itself, accepts rematch, nothing is re
   assert.equal(srv.store.games.length, before);
   await a.emit('room:leave', {});
   assert.equal(srv.manager.get(r.code), null, 'AI room removed when the human leaves');
-});
-
-test('practice: easy bot and a hint pair from your own hand each round', async () => {
-  const a = await mk(null);
-  const r = await a.emit('ai:start', { nickname: 'Learner', practice: true, difficulty: 'hard' });
-  assert.equal(r.ok, true);
-  await a.until((x) => x.view && x.view.game);
-  assert.equal(a.view.mode, 'practice');
-  assert.match(a.view.players[1].nickname, /쉬움/);
-  assert.equal(a.view.hint.length, 2);
-  a.view.hint.forEach((id) => assert.ok(a.view.game.hand.some((c) => c.id === id)));
-  await a.emit('game:submit', { cardIds: a.view.hint });
-  await a.until((x) => x.view.hint === null);
 });

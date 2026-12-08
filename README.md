@@ -22,7 +22,7 @@ Node.js + Express + Socket.IO (서버), HTML5/CSS3/Vanilla JS (클라이언트).
 ```
 server/            index.js(Express+Socket.IO) · socket/(이벤트 핸들러)
   game/            Game.js(상태 머신·판정 진행) Room.js Deck.js Player.js RoomManager.js Matchmaker.js(빠른/랭크 대기열)
-  ai/              bot.js(AI 상대·연습 모드 추천)
+  ai/              bot.js(AI 상대)
   accounts/        google.js(ID 토큰 검증) store.js(Postgres / 메모리 저장소)
   utils/           errors.js validate.js
 shared/            constants.js(규칙 수치·족보표) cards.js specialCards.js pokerEvaluator.js ranked.js(티어·MMR·시즌)
@@ -84,11 +84,10 @@ git push -u origin main
 - **기권**: 랭크/빠른 대전에서 게임 중 방을 나가면 기권패입니다. 랭크는 접속이 끊긴 뒤 90초 안에 돌아오지 않아도 기권패입니다. 랭크는 재대결이 없습니다.
 - 수치는 `shared/ranked.js`의 `RANKED` / `TIERS`에서 바꿀 수 있습니다.
 
-## AI 대전 · 연습 모드
+## AI 대전 (연습용)
 
 - **AI 대전**: 쉬움 / 보통 / 어려움. AI는 서버에서 돌며, 사람과 똑같이 자기 자리의 공개 정보(`viewFor`)만 보고 판단합니다. 상대 패를 엿보지 않습니다. 보통·어려움은 상대 패를 여러 번 추정해 승률을 계산하고, 남은 라운드를 고려해 강한 카드를 아낍니다(`server/ai/bot.js`).
-- **연습 모드**: 쉬운 AI가 상대이고, 매 라운드 어려움 AI 기준의 **추천 카드 2장**을 표시합니다(`추천 카드 선택` 버튼).
-- AI 대전과 연습 모드는 전적·MMR에 반영하지 않습니다.
+- AI 대전은 연습용이라 전적·MMR에 반영하지 않습니다.
 
 ### 설정 방법
 
@@ -121,7 +120,7 @@ BGM은 `public/assets/audio/title.mp3`(메인·대기실), `game.mp3`(게임 중
 
 ## 현재 구현된 기능
 
-빠른 대전 매칭, 랭크 게임(MMR·티어·월간 시즌·순위표), AI 대전(3단계), 연습 모드(추천 카드), Google 로그인(선택), 전적 저장(승/패/무·승률), 방 생성/입장(6자리 코드·초대 링크), 준비·시작, 7라운드 동시 제출·공개, 조커/미러, 실시간 예상 족보, 족보표, 라운드 기록, 카드 기록 패널, 결과 화면, 재대결, 재접속, 접속 끊김 표시, 모바일 반응형, 공개/비공개 정보 분리.
+빠른 대전 매칭, 랭크 게임(MMR·티어·월간 시즌·순위표), AI 대전(3단계·연습용), Google 로그인(선택), 전적 저장(승/패/무·승률), 방 생성/입장(6자리 코드·초대 링크), 준비·시작, 7라운드 동시 제출·공개, 조커/미러, 실시간 예상 족보, 족보표, 라운드 기록, 카드 기록 패널, 결과 화면, 재대결, 재접속, 접속 끊김 표시, 모바일 반응형, 공개/비공개 정보 분리.
 
 ## 알려진 제한사항
 

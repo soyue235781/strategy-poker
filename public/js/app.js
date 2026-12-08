@@ -320,12 +320,6 @@
       if (!r.ok) return setErr(errText(r));
       if (!view) { matching = { since: Date.now(), mode }; render(); }
     }
-    async function practice() {
-      setErr('');
-      const r = await call('ai:start', { nickname: nick.value, practice: true });
-      if (!r.ok) return setErr(errText(r));
-      saveSession({ code: r.code, token: r.token });
-    }
     function vsAi() {
       setErr('');
       if (!nick.value.trim()) return setErr(ERR.BAD_NICKNAME);
@@ -350,8 +344,7 @@
       h('div', { class: 'mode-grid' },
         h('button', { class: 'primary', text: '빠른 대전', onclick: () => findMatch('quick') }),
         h('button', { class: 'ranked-btn', text: '랭크 게임', title: account ? '' : 'Google 로그인 필요', onclick: () => (account ? findMatch('ranked') : setErr(ERR.LOGIN_REQUIRED)) }),
-        h('button', { text: 'AI 대전', onclick: vsAi }),
-        h('button', { text: '연습 모드', onclick: practice })),
+        h('button', { class: 'wide', text: 'AI 대전', onclick: vsAi })),
       !account && h('div', { class: 'note', style: 'text-align:center', text: '랭크 게임은 Google 로그인이 필요합니다.' }),
       h('div', { class: 'divider', text: '친구와 하기' }),
       h('button', { text: '방 만들기', onclick: () => enter('room:create', { nickname: nick.value }) }),
@@ -492,7 +485,7 @@
 
     // ----- top bar (opponent)
     const o = g.opponent;
-    const modeLabel = { quick: '빠른 대전', ranked: '랭크', ai: 'AI 대전', practice: '연습' }[v.mode];
+    const modeLabel = { quick: '빠른 대전', ranked: '랭크', ai: 'AI 대전' }[v.mode];
     const leaveMsg = v.mode === 'ranked' && g.state !== 'GAME_OVER'
       ? '지금 나가면 기권패로 처리되어 MMR이 내려갑니다. 나갈까요?'
       : v.mode === 'quick' && g.state !== 'GAME_OVER' ? '지금 나가면 기권패로 처리됩니다. 나갈까요?' : '방을 나가면 진행 중인 게임이 종료됩니다. 나갈까요?';
@@ -590,11 +583,9 @@
     // ----- hand
     const handEl = h('div', { class: 'hand-cards' });
     const visible = sortHand(g.hand.filter((c) => !(g.mySubmission && g.mySubmission.includes(c.id))));
-    const hint = canSelect && v.hint ? v.hint : null;
     visible.forEach((c, i) => {
       const e = CardView.create(c, {
         selected: selected.includes(c.id), dim: !canSelect,
-        badge: hint && hint.includes(c.id) ? '추천' : null,
         onclick: canSelect ? () => toggle(c.id, g) : null,
       });
       dealAnim(e, anim.handStart, i * DEAL.HAND_STAGGER, DEAL.HAND_DUR);
@@ -608,7 +599,6 @@
           h('button', { class: sortMode === 'rank' ? 'on' : '', text: '숫자순', onclick: () => { sortMode = 'rank'; render(); } }),
           h('button', { class: sortMode === 'suit' ? 'on' : '', text: '문양순', onclick: () => { sortMode = 'suit'; render(); } })),
         h('span', { class: 'spacer' }),
-        hint && h('button', { class: 'small hint-btn', text: '추천 카드 선택', title: 'AI가 이번 라운드에 추천하는 2장', onclick: () => { selected = hint.slice(); render(); } }),
         h('button', {
           class: 'primary', text: submitted ? '제출 완료' : '카드 제출', disabled: !(canSelect && selected.length === 2),
           onclick: async () => {

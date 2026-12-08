@@ -124,13 +124,13 @@ button.ranked-btn:hover:not(:disabled) { background: #522258; --bc: #ff9be6; }
 .board-table td { vertical-align: middle; }
 .mode-tag { font-size: 12px; padding: 1px 8px; background: var(--panel2); color: var(--muted); letter-spacing: .08em; }
 .mode-tag.ranked { background: #ff5dd0; color: var(--ink); }
-.mode-tag.ai, .mode-tag.practice { background: #6fa8ff; color: var(--ink); }
+.mode-tag.ai { background: #6fa8ff; color: var(--ink); }
 .rank-result { display: flex; justify-content: center; align-items: center; gap: 12px; margin: 6px 0 10px; }
 .rank-result .delta { font-size: 22px; color: var(--muted); }
 .rank-result .delta.up { color: var(--win, #5ee07a); }
 .rank-result .delta.down { color: #ff5d73; }
 .rank-result b { color: var(--gold); }
-button.hint-btn { background: #1f3550; --bc: #6fa8ff; color: #cfe2ff; }
+.mode-grid button.wide { grid-column: span 2; }
 
 /* ---------- Cards ---------- */
 .card {

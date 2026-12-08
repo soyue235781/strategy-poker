@@ -53,12 +53,12 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
       .catch((err) => console.error('[db] profile', err.message));
   }
 
-  /** Save a finished game's result, exactly once per game. AI / practice games are not recorded. */
+  /** Save a finished game's result, exactly once per game. AI games are not recorded. */
   function recordIfOver(room) {
     const g = room.game;
     if (!g || !g.isOver() || g.recorded) return;
     g.recorded = true;
-    if (room.mode === 'ai' || room.mode === 'practice') return;
+    if (room.mode === 'ai') return;
     const userIds = room.players.map((p) => p.userId || null);
     if (!userIds.some(Boolean)) return;
     if (userIds[0] && userIds[0] === userIds[1]) return; // same account on both seats: not counted
@@ -292,14 +292,13 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
       return { cancelled: wasQueued };
     }, { needRoom: false });
 
-    // ----- vs AI / practice -----
+    // ----- vs AI -----
     on('ai:start', (p) => {
       requireFree();
       const nickname = nicknameFrom(p);
-      const practice = p.practice === true;
-      const difficulty = practice ? 'easy' : p.difficulty;
+      const difficulty = p.difficulty;
       if (!AI_LEVELS.includes(difficulty)) throw new GameError('BAD_INPUT', 'Unknown difficulty');
-      const room = manager.create({ mode: practice ? 'practice' : 'ai' });
+      const room = manager.create({ mode: 'ai' });
       const player = room.addPlayer(nickname);
       room.addBot(difficulty);
       bind(socket, room, player);
