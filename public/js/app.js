@@ -254,17 +254,14 @@
       ['easy', '쉬움', '기본 족보만 보고 냅니다. 실수가 많아 처음 배우기 좋습니다.'],
       ['normal', '보통', '상대 패를 확률로 추정하고 이번 라운드 승률을 계산합니다. 강한 카드를 조금 아낍니다.'],
       ['hard', '어려움', '카드 가치를 상황에 따라 다시 계산하고, 상대 성향을 읽고, 질 라운드는 버리기도 합니다.'],
-      ['master', '마스터', '당신과 똑같은 공개 정보만으로 게임 전체 승률을 끝까지 계산하는 가장 강한 공정 AI입니다.'],
+      ['master', '마스터', '당신과 똑같은 공개 정보만으로 게임 전체 승률을 끝까지 계산하는 AI 대전 최고 난이도입니다.'],
     ];
-    const peek = Number(config.aiJokerPeek ?? 100);
-    const confirmJoker = () => { closeModal(); openChallenge(); };
+    // The Joker is not offered here: it is only reachable through the Joker Challenge.
     openModal('AI 대전 난이도', h('div', { class: 'stack ai-levels' },
       LEVELS.map(([key, name, desc]) => h('button', { class: `ai-level${key === 'normal' ? ' primary' : ''}${key === 'master' ? ' master' : ''}`, onclick: () => start(key) },
         h('span', { class: 'ai-name', text: name }), h('span', { class: 'ai-desc', text: desc }))),
-      h('button', { class: 'ai-level joker', onclick: confirmJoker },
-        h('span', { class: 'ai-name', text: '★ 조커 (특별 도전)' }),
-        h('span', { class: 'ai-desc', text: peek > 0 ? `마스터를 넘어서는 최상위 AI. 당신의 패 ${peek}%를 보고 플레이합니다.` : '마스터를 넘어서는 최상위 AI.' })),
-      h('p', { class: 'note', text: 'AI 성향(공격형·수비형·실리형·분석형·변칙형·적응형)은 게임마다 무작위로 정해집니다. 조커를 제외한 AI는 상대와 같은 공개 정보만 봅니다. AI 대전은 전적·MMR에 반영되지 않습니다.' })));
+      h('p', { class: 'note', text: 'AI 성향(공격형·수비형·실리형·분석형·변칙형·적응형)은 게임마다 무작위로 정해집니다. AI 대전의 AI는 상대와 같은 공개 정보만 봅니다. AI 대전은 전적·MMR에 반영되지 않습니다.' }),
+      h('p', { class: 'note', text: '최강의 상대 「조커」는 메인 화면의 ★ 조커 챌린지에서만 도전할 수 있습니다.' })));
   }
   function accountBox() {
     if (account) {
@@ -313,20 +310,30 @@
       claimDismissed = false; challengeOpen = false;
       saveSession({ code: r.code, token: r.token });
     };
-    // First challenge in this browser: confirm the Joker's information advantage (and, logged in, public listing).
+    // First challenge in this browser: show the detailed rules once (incl. the Joker's abilities and public listing).
     if (store.get('localStorage', 'sp_joker_ok') === '1') return go();
-    const peek = Number(config.aiJokerPeek ?? 100);
-    openModal('조커 챌린지 시작 전 안내', h('div', { class: 'stack joker-confirm' },
+    openModal('조커 챌린지 상세 규칙', h('div', { class: 'stack joker-confirm' },
       h('div', { class: 'joker-title', text: '★ JOKER ★' }),
-      peek > 0 && h('p', { class: 'joker-warn', text: `조커 AI는 당신의 개인 패 중 ${peek}%를 보고 시작합니다.` }),
-      account
-        ? h('p', { text: '로그인 상태입니다. 조커를 격파하면 확인 절차 없이 닉네임과 격파 기록이 명예의 전당에 공개 등록됩니다. (이메일·실명은 표시되지 않습니다.)' })
-        : h('p', { text: '비로그인 상태에서도 도전과 기록이 가능합니다. 격파하면 그 자리에서 Google 로그인으로 명예의 전당에 등록할 수 있습니다.' }),
-      h('p', { class: 'note', text: '도전 도중 나가거나 접속이 끊긴 뒤 돌아오지 않으면 실패로 기록됩니다.' }),
+      challengeRules(),
       h('div', { class: 'row' },
         h('button', { class: 'joker-btn', text: '확인하고 도전', onclick: () => { store.set('localStorage', 'sp_joker_ok', '1'); go(); } }),
         h('button', { class: 'ghost', text: '취소', onclick: closeModal }))));
   }
+  /** Detailed challenge rules. The Joker's real abilities are listed here (not advertised on the main screens). */
+  function challengeRules() {
+    const peek = Number(challengeInfo ? challengeInfo.peek : config.aiJokerPeek ?? 100);
+    const li = (t) => h('li', { text: t });
+    return h('ul', { class: 'ch-rules' },
+      li('일반 게임과 같은 규칙(7라운드·중앙 카드 밴·조커/미러)으로 조커 AI와 1:1 대결합니다. 이기면 격파입니다.'),
+      peek > 0 && li(`조커의 능력: 조커는 게임 시작 시 ${peek >= 100 ? '당신의 개인 패를 모두' : `당신의 개인 패 중 ${peek}%(게임 시작 때 정해진 카드)를`} 알고 시작합니다. 당신이 아직 공개하지 않은 밴·제출 카드와 앞으로 나올 중앙 카드는 조커도 알 수 없습니다.`),
+      li('도전 횟수 제한은 없고, 로그인하지 않아도 도전할 수 있습니다. 모든 결과는 서버가 판정해 기록합니다.'),
+      li('도전 도중 나가거나, 접속이 끊긴 뒤 90초 안에 돌아오지 않으면 실패로 기록됩니다. 서버 문제로 끝나지 못한 도전은 무효입니다.'),
+      account
+        ? li('로그인 상태: 격파하면 확인 절차 없이 닉네임과 격파 기록이 명예의 전당에 공개 등록됩니다. 이메일·실명은 표시되지 않습니다.')
+        : li('비로그인 상태: 기록은 이 브라우저에 저장되며, 격파 후 Google 로그인하면 명예의 전당에 닉네임과 함께 등록됩니다.'),
+      li('격파 번호는 실제로 격파한 순서대로 서버가 부여하며, 한 번 받은 번호는 바뀌지 않습니다.'));
+  }
+  const showChallengeRules = () => openModal('조커 챌린지 상세 규칙', h('div', { class: 'joker-confirm' }, challengeRules()));
   function statTile(label, value, cls) {
     return h('div', { class: 'ch-tile' + (cls ? ' ' + cls : '') }, h('div', { class: 'ch-val', text: value }), h('div', { class: 'ch-label', text: label }));
   }
@@ -348,17 +355,16 @@
   }
   function renderChallenge() {
     const ci = challengeInfo;
-    const peek = Number(ci ? ci.peek : config.aiJokerPeek ?? 100);
     const cur = ci && ci.stats.current; const all = ci && ci.stats.all;
     const me = ci && ci.me;
     const back = () => { challengeOpen = false; render(); };
     const unclaimed = me && !me.loggedIn && me.summary.unclaimedWins > 0;
     return h('div', { class: 'center-screen' }, h('div', { class: 'card-panel stack challenge-panel' },
       h('div', { class: 'joker-title', text: '★ JOKER CHALLENGE ★' }),
-      h('p', { class: 'ch-desc', text: '마스터를 넘어서는 최상위 AI 「조커」에 도전하세요. 횟수 제한 없이, 로그인하지 않아도 도전할 수 있습니다.' }),
-      peek > 0
-        ? h('p', { class: 'joker-warn', text: `정보 우위: 조커는 당신의 개인 패 중 ${peek}%를 보고 플레이합니다${peek >= 100 ? ' (전부 공개)' : ' (게임 시작 때 정해진 카드만)'}. 단, 미공개 밴·제출 카드와 앞으로 나올 중앙 카드는 알 수 없습니다.` })
-        : h('p', { class: 'note', text: '현재 설정: 조커도 당신의 패를 보지 못합니다.' }),
+      h('p', { class: 'ch-tagline', text: '모든 전략의 정점. 당신의 한계를 시험하는 최강의 상대입니다.' }),
+      h('p', { class: 'ch-desc', text: ci && ci.stats.hofCount
+        ? `지금까지 조커를 쓰러뜨린 이는 단 ${ci.stats.hofCount}명. 격파에 성공하면 당신의 이름이 격파 순번과 함께 명예의 전당에 영원히 새겨집니다.`
+        : '아직 아무도 조커를 쓰러뜨리지 못했습니다. 첫 번째 격파자가 되어 명예의 전당 No.1에 이름을 새기세요.' }),
       h('div', { class: 'divider', text: '전체 도전 현황' }),
       ci
         ? h('div', { class: 'ch-stats' },
@@ -366,7 +372,7 @@
           statTile('격파', cur.wins.toLocaleString(), 'win'), statTile('격파율', pct(cur.rate), 'rate'),
           statTile('명예의 전당', `${ci.stats.hofCount}명`, 'hof'))
         : h('p', { class: 'note', style: 'text-align:center', text: '불러오는 중…' }),
-      ci && h('p', { class: 'note', style: 'text-align:center', text: `현재 AI 버전 ${ci.aiVersion} · 정보 우위 ${ci.peek}% 기준` + (cur.draws ? ` · 무승부 ${cur.draws}` : '') + ` · 전체 기간: 도전 ${all.attempts} · 격파 ${all.wins} · 격파율 ${pct(all.rate)}` }),
+      ci && h('p', { class: 'note', style: 'text-align:center', text: `현재 조커 버전 ${ci.aiVersion} 기준` + (cur.draws ? ` · 무승부 ${cur.draws}` : '') + ` · 전체 기간: 도전 ${all.attempts} · 격파 ${all.wins} · 격파율 ${pct(all.rate)}` }),
       ci && !ci.persistent && h('p', { class: 'note', style: 'text-align:center', text: '※ 서버에 DB가 연결되지 않아 재시작 시 기록이 초기화됩니다.' }),
       me && h('div', { class: 'ch-me' },
         h('b', { text: me.loggedIn ? '내 기록' : '이 브라우저의 기록 (비로그인)' }),
@@ -380,6 +386,7 @@
         ? h('p', { class: 'note', text: '로그인 상태: 격파하면 닉네임과 기록이 명예의 전당에 자동으로 공개 등록됩니다. (이메일·실명 비공개)' })
         : h('p', { class: 'note', text: '비로그인 상태: 기록은 이 브라우저에 연결되어 저장됩니다. 격파 후 로그인하면 명예의 전당에 등록할 수 있습니다.' }),
       h('button', { class: 'joker-btn big', text: '조커에게 도전하기', onclick: startChallenge }),
+      h('button', { class: 'ghost small', text: '상세 규칙', onclick: showChallengeRules }),
       h('div', { class: 'divider', text: '명예의 전당' }),
       ci ? hofTable(ci.hof) : null,
       h('p', { class: 'note', text: '격파 번호는 서버가 실제 격파 시점에 부여하며 바뀌지 않습니다(등록되지 않은 격파로 번호가 비어 있을 수 있습니다). 「도전」은 첫 격파까지 서버에서 확인 가능한 유효 도전 횟수입니다.' }),
