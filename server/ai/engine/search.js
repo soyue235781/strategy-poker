@@ -112,6 +112,27 @@ function softPick(list, key, temp, rng) {
   return list[pickIndex(ws.map((x) => x / s), rng)];
 }
 
+/**
+ * Developer diagnostics for one submission (item: "why did the AI play a high card?").
+ * Category = packed value / 16^5 (0 high card … 10 five of a kind).
+ */
+const catOf = (v) => Math.floor(v / 1048576);
+function diagnose(k, cands, chosen, mustWin, timedOut) {
+  const strongest = cands.reduce((a, b) => (b.v > a.v ? b : a));
+  const r3 = (x) => Math.round(x * 1000) / 1000;
+  const sum = (c) => ({ cat: catOf(c.v), win: r3(c.win), U: r3(c.U), score: r3(c.score), fut: r3(c.fut), rolls: c.rolls, specials: c.specials });
+  let reason = 'best-value';
+  if (catOf(chosen.v) === catOf(strongest.v)) reason = chosen === strongest ? 'strongest' : 'same-category-cheaper';
+  else if (strongest.win < 0.15) reason = 'round-unwinnable';
+  else if (mustWin) reason = 'must-win-but-lower';
+  else if (chosen.win + 0.15 < strongest.win) reason = 'conserve-resources';
+  return {
+    round: k.round, d: k.d, roundsAfter: k.roundsAfter, mustWin, timedOut,
+    hand: k.myHand.length, specialsInHand: k.myHand.filter(isSpecial).length, peek: k.oppKnown.length,
+    chosen: sum(chosen), strongest: sum(strongest), reason,
+  };
+}
+
 // ------------------------------------------------------------------------------------------
 function decideSubmit(k, cfg, style, rng, deadline) {
   const hand = k.myHand;
@@ -213,6 +234,7 @@ function decideSubmit(k, cfg, style, rng, deadline) {
   return {
     pair: [chosen.i, chosen.j],
     meta: {
+      diag: diagnose(k, cands, chosen, mustWin, timedOut),
       style: st.key,
       win: chosen.win,
       maxWin,

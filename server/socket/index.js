@@ -148,6 +148,24 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
   }
 
   // ---------- AI ----------
+  // Developer log (env AI_DEBUG_LOG=1): why the AI played a high card although a pair or better
+  // was possible, plus every slow-path decision (time budget hit / pool fallback to 'normal').
+  const aiDebugLog = process.env.AI_DEBUG_LOG === '1';
+  const CAT_KO = ['하이카드', '원페어', '투페어', '트리플', '스트레이트', '플러시', '풀하우스', '포카드', '스트레이트 플러시', '로열 플러시', '파이브카드'];
+  function logAiDecision(room, b, out) {
+    const m = out.meta || {};
+    if (m.fallback) console.log(`[ai] ${room.code} ${b.difficulty} FALLBACK(normal) reason=${m.fallback}`);
+    const dg = m.diag;
+    if (!dg) return;
+    if (dg.timedOut) console.log(`[ai] ${room.code} ${b.difficulty} R${dg.round} time budget reached (${Math.round(m.ms)}ms)`);
+    if (dg.chosen.cat === 0 && dg.strongest.cat > 0) {
+      console.log(`[ai] ${room.code} ${b.difficulty} R${dg.round} high card: best possible ${CAT_KO[dg.strongest.cat]} `
+        + `(round win ${dg.strongest.win}, game value ${dg.strongest.U}, kept-hand value ${dg.strongest.fut}) vs chosen `
+        + `(round win ${dg.chosen.win}, game value ${dg.chosen.U}, kept-hand value ${dg.chosen.fut}) `
+        + `final score ${dg.chosen.score} vs ${dg.strongest.score}; reason=${dg.reason} d=${dg.d} roundsLeft=${dg.roundsAfter}${dg.mustWin ? ' MUST-WIN' : ''}`);
+    }
+  }
+
   /** Ask the AI pool for this bot's decision, then apply it if the game is still where it was. */
   function thinkAndAct(room, b, g, seat) {
     const phaseOf = (s) => (s === 'BAN_SELECTION' ? 'ban' : s === 'CARD_SELECTION' || s === 'WAITING_FOR_OPPONENT' ? 'submit' : s);
@@ -162,6 +180,7 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
     aiPool.decide(g.viewFor(seat), opts, stale).then((out) => {
       room.botBusy = false;
       if (!out || stale()) { if (!gone()) scheduleBot(room); return; }
+      if (aiDebugLog) logAiDecision(room, b, out);
       try {
         if (out.action === 'ban') room.ban(b.pid, out.cardId); else room.submit(b.pid, out.cardIds);
       } catch (err) {

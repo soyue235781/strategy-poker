@@ -96,7 +96,7 @@ git push -u origin main
   - AI **성향**(공격형·수비형·실리형·분석형·변칙형·적응형)은 게임마다 무작위로 정해지고 그 게임 동안 유지됩니다. 밴과 제출 모두에 반영됩니다.
   - 구조·알고리즘·실측 결과는 [`docs/AI_REPORT.md`](docs/AI_REPORT.md)에 있습니다. 기존 AI는 비교용으로 `server/ai/legacyBot.js`에 보존돼 있습니다.
 - AI 대전은 연습용이라 전적·MMR에 반영하지 않습니다.
-- 서버 옵션: `AI_WORKERS`(AI 연산 워커 수, 기본 1), `AI_JOKER_PEEK`(조커 열람 %, 기본 100).
+- 서버 옵션: `AI_WORKERS`(AI 연산 워커 수, 기본 1), `AI_JOKER_PEEK`(조커 열람 %, 기본 100), `AI_DEBUG_LOG=1`(AI가 하이카드를 낸 이유·시간 초과·대체를 서버 로그에 출력, 개발용).
 
 ## 조커 챌린지 · 명예의 전당
 

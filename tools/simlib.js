@@ -122,6 +122,9 @@ function playGame({ seed, sides, peek = 100, force = null, budgetMs = Infinity, 
         oppBestAfter: after.category,
         banMaxDamage: compareResults(after, worst) === 0,
         concede: !!(subOut[seat].meta && subOut[seat].meta.concede),
+        // developer diagnostics: why a high card was played although a pair or better was possible
+        hcReason: subOut[seat].meta && subOut[seat].meta.diag && subOut[seat].meta.diag.chosen.cat === 0 && subOut[seat].meta.diag.strongest.cat > 0
+          ? subOut[seat].meta.diag : null,
         style: subOut[seat].meta && subOut[seat].meta.style,
       });
     }
@@ -129,6 +132,10 @@ function playGame({ seed, sides, peek = 100, force = null, budgetMs = Infinity, 
     if (verbose) {
       const s = round.seats;
       log(`  R${h.round} ban ${s[0].ban}/${s[1].ban}  ${s[0].cards.join(',')} [${CAT_KEY[s[0].cat]}] vs ${s[1].cards.join(',')} [${CAT_KEY[s[1].cat]}]  → ${h.winner === null ? 'draw' : 'seat' + h.winner}${s[0].concede ? ' (seat0 concede)' : ''}${s[1].concede ? ' (seat1 concede)' : ''}  ${game.scores.join('-')}`);
+      s.forEach((x, seat) => {
+        const dg = x.hcReason;
+        if (dg) log(`     seat${seat} high card: best ${CAT_KEY[dg.strongest.cat]} win=${dg.strongest.win} U=${dg.strongest.U} keep=${dg.strongest.fut} | chosen win=${dg.chosen.win} U=${dg.chosen.U} keep=${dg.chosen.fut} | score ${dg.chosen.score} vs ${dg.strongest.score} → ${dg.reason}`);
+      });
     }
     if (!game.isOver()) { game.nextRound(0); game.nextRound(1); }
   }
