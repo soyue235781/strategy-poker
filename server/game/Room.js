@@ -92,6 +92,7 @@ class Room {
     this.game = new Game({ shuffle: this.shuffle });
     this.players.forEach((p) => { p.rematch = false; });
     this._pickBotStyle();
+    if (this.onNewGame) this.onNewGame(this.game); // Joker Challenge: every game is a new attempt
     this.notice = null;
     this.touch();
   }
@@ -144,7 +145,9 @@ class Room {
   allDisconnected() { return this.players.every((p) => p.isBot || !p.connected); }
   humans() { return this.players.filter((p) => !p.isBot); }
 
-  dispose() { clearTimeout(this.botTimer); this.botTimer = null; this.disposed = true; this.players.forEach((p) => clearTimeout(p.forfeitTimer)); }
+  dispose() {
+    if (this.onDispose && !this.disposed) this.onDispose(); // e.g. void an unfinished Joker Challenge
+    clearTimeout(this.botTimer); this.botTimer = null; this.disposed = true; this.players.forEach((p) => clearTimeout(p.forfeitTimer)); }
 
   /** Everything a given player may know. Never contains tokens or hidden cards. */
   viewFor(pid) {
@@ -158,6 +161,10 @@ class Room {
       mode: this.mode,
       season: this.season,
       ranked: this.rankedResult && seat >= 0 ? this.rankedResult[seat] : null,
+      // Joker Challenge: whether this game counts, and (for the human) its recorded outcome.
+      challenge: this.challenge && seat >= 0 && !this.players[seat].isBot
+        ? { active: !this.challenge.done, counted: this.challenge.counted, result: this.challengeResult || null }
+        : null,
       game: this.game ? this.game.viewFor(seat) : null,
     };
   }

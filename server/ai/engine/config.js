@@ -16,6 +16,9 @@
  * budgetMs is a safety limit for the live server (the decision falls back to the best result so
  * far). The simulator runs with budgetMs = Infinity so results are reproducible from the seed.
  */
+// Bump when the AI's play changes (Joker Challenge statistics are kept per version).
+const AI_VERSION = 'engine-2026.12';
+
 const DIFFICULTY = {
   easy: { kind: 'easy', bestChance: 0.4, banSmartChance: 0.25 },
   normal: { kind: 'basic', samples: 8, T: 4, Topp: 3, kappa: 1.0, lambda: 0.35, noise: 0.08, banSamples: 4 },
@@ -63,4 +66,4 @@ function resolveStyle(style, k, posterior) {
   return { key: `adaptive:${pick}`, w: STYLES[pick] };
 }
 
-module.exports = { DIFFICULTY, DIFFICULTY_KEYS, STYLES, STYLE_KEYS, STYLE_NAMES_KO, resolveStyle };
+module.exports = { AI_VERSION, DIFFICULTY, DIFFICULTY_KEYS, STYLES, STYLE_KEYS, STYLE_NAMES_KO, resolveStyle };

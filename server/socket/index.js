@@ -13,6 +13,11 @@ const Matchmaker = require('../game/Matchmaker');
 const bot = require('../ai/bot');
 const { oracleFor } = require('../ai/oracle');
 const { RANKED, tierFor, seasonKey, seasonEnd } = require('../../shared/ranked');
+const crypto = require('crypto');
+const { CHALLENGE } = require('../../shared/challenge');
+const { AI_VERSION } = require('../ai/engine/config');
+const { guestHashOf } = require('../accounts/guest');
+const { summarizeStats } = require('../accounts/challengeStore');
 
 const MATCH_MODES = ['quick', 'ranked'];
 const AI_LEVELS = bot.AI_LEVELS; // easy normal hard master joker
@@ -54,11 +59,75 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
       .catch((err) => console.error('[db] profile', err.message));
   }
 
+  // ---------- Joker Challenge ----------
+  // Every Joker game is one challenge attempt, recorded from the SERVER's game state only.
+  const startLog = new Map(); // limit key -> [start timestamps]
+  const activeChallenge = new Map(); // identity -> room code (one live challenge per identity)
+  const identityOf = (socket) => (socket.data.userId ? `u:${socket.data.userId}` : socket.data.guestHash ? `g:${socket.data.guestHash}` : `s:${socket.id}`);
+  const ipOf = (socket) => String(socket.handshake.headers['x-forwarded-for'] || socket.handshake.address || '').split(',')[0].trim();
+
+  /** Sliding-window start limit per identity and per IP. Returns false when over the limit. */
+  function allowStart(keys) {
+    const now = Date.now();
+    const lists = keys.map(([key, limit]) => {
+      const l = (startLog.get(key) || []).filter((t) => now - t < CHALLENGE.START_WINDOW_MS);
+      startLog.set(key, l);
+      return [l, limit];
+    });
+    if (lists.some(([l, limit]) => l.length >= limit)) return false;
+    lists.forEach(([l]) => l.push(now));
+    return true;
+  }
+  const sweepLimits = setInterval(() => {
+    const now = Date.now();
+    for (const [k, l] of startLog) if (!l.some((t) => now - t < CHALLENGE.START_WINDOW_MS)) startLog.delete(k);
+    for (const [k, code] of activeChallenge) { const r = manager.get(code); if (!r || !r.challenge || r.challenge.done) activeChallenge.delete(k); }
+  }, 60000);
+  sweepLimits.unref();
+
+  const liveChallenge = (room) => !!(room.challenge && !room.challenge.done && room.game && !room.game.isOver());
+
+  function beginChallenge(room, { limitKeys = null } = {}) {
+    const human = room.humans()[0];
+    const ch = { id: crypto.randomUUID(), game: room.game, done: false, counted: true, identity: room.challengeIdentity };
+    room.challenge = ch; room.challengeResult = null;
+    if (limitKeys && !allowStart(limitKeys)) { ch.counted = false; ch.ready = Promise.resolve(); return ch; } // rematch over the limit: plays, not counted
+    ch.ready = store.challengeStart({ id: ch.id, userId: (human && human.userId) || null, guestHash: room.challengeGuest, aiVersion: AI_VERSION, peek: aiJokerPeek, nickname: human ? human.nickname : null })
+      .catch((err) => { ch.counted = false; console.error('[db] challenge start', err.message); });
+    return ch;
+  }
+
+  function finishChallenge(room) {
+    const ch = room.challenge; const g = room.game;
+    if (!ch || ch.done || ch.game !== g || !g.isOver()) return;
+    ch.done = true;
+    const human = room.humans()[0];
+    const seat = room.seatOf(human.pid);
+    const result = g.forfeitBy === seat ? 'forfeit' : g.winner === null ? 'draw' : g.winner === seat ? 'win' : 'loss';
+    const scores = [g.scores[seat], g.scores[1 - seat]];
+    ch.ready
+      .then(() => (ch.counted ? store.challengeFinish({ id: ch.id, result, scores, rounds: g.history.length }) : null))
+      .then((out) => {
+        room.challengeResult = { result, status: !out ? 'not_counted' : out.hof ? 'registered' : out.anonymous ? 'anonymous' : 'recorded', hof: (out && out.hof) || null };
+        if (manager.get(room.code) === room && room.game === g) broadcast(room);
+      })
+      .catch((err) => { console.error('[db] challenge finish', err.message); room.challengeResult = { result, status: 'error' }; broadcast(room); });
+  }
+
+  function voidChallenge(room, reason) {
+    const ch = room.challenge;
+    if (!ch || ch.done) return;
+    ch.done = true;
+    room.challengeResult = { result: null, status: 'void' };
+    ch.ready.then(() => (ch.counted ? store.challengeVoid(ch.id, reason) : null)).catch((err) => console.error('[db] challenge void', err.message));
+  }
+
   /** Save a finished game's result, exactly once per game. AI games are not recorded. */
   function recordIfOver(room) {
     const g = room.game;
     if (!g || !g.isOver() || g.recorded) return;
     g.recorded = true;
+    if (room.challenge) finishChallenge(room);
     if (room.mode === 'ai') return;
     const userIds = room.players.map((p) => p.userId || null);
     if (!userIds.some(Boolean)) return;
@@ -95,7 +164,10 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
       if (!out || stale()) { if (!gone()) scheduleBot(room); return; }
       try {
         if (out.action === 'ban') room.ban(b.pid, out.cardId); else room.submit(b.pid, out.cardIds);
-      } catch (err) { if (!(err instanceof GameError)) console.error('[bot]', err); }
+      } catch (err) {
+        if (!(err instanceof GameError)) { console.error('[bot]', err); voidChallenge(room, 'server_error'); }
+      }
+      recordIfOver(room);
       broadcast(room);
       scheduleBot(room);
     });
@@ -139,7 +211,8 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
     recordIfOver(room);
   }
   function armForfeit(room, player) {
-    if (room.mode !== 'ranked' || !room.game || room.game.isOver()) return;
+    // ranked games and Joker Challenges: not back within the grace period → loss
+    if (!(room.mode === 'ranked' || liveChallenge(room)) || !room.game || room.game.isOver()) return;
     clearTimeout(player.forfeitTimer);
     player.forfeitTimer = setTimeout(() => {
       if (manager.get(room.code) === room && !player.connected) forfeit(room, player);
@@ -172,19 +245,19 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
   matchTicker.unref();
 
   io.on('connection', (socket) => {
-    socket.data = {};
+    socket.data = { guestHash: guestHashOf(socket) }; // anonymous identity from the HttpOnly cookie
     let bucket = { t: Date.now(), n: 0 };
 
     const reply = (ack, payload) => { if (typeof ack === 'function') ack(payload); };
     const on = (event, handler, { needRoom = true } = {}) => {
       socket.on(event, async (payload, ack) => {
+        let ctx = {};
         try {
           const now = Date.now();
           if (now - bucket.t > 5000) bucket = { t: now, n: 0 };
           if (++bucket.n > 60) throw new GameError('RATE_LIMIT', 'Too many requests');
           if (payload === null || (payload !== undefined && typeof payload !== 'object')) throw new GameError('BAD_INPUT', 'Invalid payload');
           payload = payload || {};
-          let ctx = {};
           if (needRoom) {
             const room = manager.get(socket.data.code);
             const player = room && room.playerByPid(socket.data.pid);
@@ -195,7 +268,10 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
           reply(ack, { ok: true, ...result });
           if (ctx.room && manager.get(ctx.room.code)) { broadcast(ctx.room); recordIfOver(ctx.room); scheduleBot(ctx.room); }
         } catch (err) {
-          if (!(err instanceof GameError)) console.error('[socket error]', event, err);
+          if (!(err instanceof GameError)) {
+            console.error('[socket error]', event, err);
+            if (ctx.room) { voidChallenge(ctx.room, 'server_error'); broadcast(ctx.room); } // server fault: the attempt does not count
+          }
           reply(ack, { ok: false, error: err instanceof GameError ? err.code : 'SERVER_ERROR', message: err instanceof GameError ? err.message : 'Server error' });
         }
       });
@@ -212,13 +288,32 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
     };
 
     // ----- account -----
+    /**
+     * Move this browser's anonymous Joker Challenge records (guest cookie) to the account and
+     * register / update its hall-of-fame entry. Verified server-side: only the holder of the
+     * HttpOnly guest cookie can claim, a claimed guest can never move to another account, and
+     * global totals are not touched (they are counted from the rows).
+     */
+    async function claimChallenges(userId) {
+      if (!socket.data.guestHash) return null;
+      const claim = await store.claimGuest(socket.data.guestHash, userId);
+      const room = manager.get(socket.data.code);
+      if (room && room.challengeResult && room.challengeResult.status === 'anonymous' && claim.hof) {
+        room.challengeResult = { ...room.challengeResult, status: 'registered', hof: claim.hof, claimed: true };
+        broadcast(room);
+      }
+      return claim;
+    }
+
     async function signedIn(user) {
       socket.data.userId = user.id;
       // Link a seat this socket already holds (e.g. login restored after a reconnect).
       const room = manager.get(socket.data.code);
       const player = room && room.playerByPid(socket.data.pid);
       if (player && !player.userId) player.userId = user.id;
-      return { nickname: user.nickname, ...(await profileOf(user.id)) };
+      let claim = null;
+      try { claim = await claimChallenges(user.id); } catch (err) { console.error('[db] claim', err.message); claim = { error: true }; }
+      return { nickname: user.nickname, ...(await profileOf(user.id)), claim };
     }
 
     on('auth:google', async (p) => {
@@ -239,6 +334,25 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
       if (socket.data.queued) { matchmaker.remove(socket.id); socket.data.queued = false; }
       await store.deleteSession(p.accountToken);
       socket.data.userId = null;
+      // The browser now asks for a fresh guest cookie (POST /api/guest/rotate) and reconnects;
+      // until then this socket has no anonymous identity, so nothing mixes with the account.
+      socket.data.guestHash = null;
+    }, { needRoom: false });
+
+    // ----- Joker Challenge -----
+    on('challenge:info', async () => {
+      const uid = socket.data.userId || null;
+      const [raw, hof, summary, mine] = await Promise.all([
+        store.challengeStats(),
+        store.hallOfFame(CHALLENGE.HOF_LIST, uid),
+        store.challengeSummary(uid ? { userId: uid } : { guestHash: socket.data.guestHash }),
+        uid ? store.hofEntry(uid) : null,
+      ]);
+      return {
+        aiVersion: AI_VERSION, peek: aiJokerPeek, persistent: !!store.persistent,
+        stats: summarizeStats(raw, AI_VERSION, aiJokerPeek), hof,
+        me: { loggedIn: !!uid, summary, hof: mine },
+      };
     }, { needRoom: false });
 
     on('account:profile', async () => {
@@ -326,10 +440,29 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
       const nickname = nicknameFrom(p);
       const difficulty = p.difficulty;
       if (!AI_LEVELS.includes(difficulty)) throw new GameError('BAD_INPUT', 'Unknown difficulty');
+      const isChallenge = difficulty === 'joker';
+      let limitKeys = null; let identity = null;
+      if (isChallenge) {
+        identity = identityOf(socket);
+        const busy = manager.get(activeChallenge.get(identity));
+        if (busy && liveChallenge(busy)) throw new GameError('CHALLENGE_ACTIVE', 'A Joker Challenge is already running');
+        limitKeys = [[identity, CHALLENGE.START_LIMIT], [`ip:${ipOf(socket)}`, CHALLENGE.START_IP_LIMIT]];
+        if (!allowStart(limitKeys)) throw new GameError('CHALLENGE_LIMIT', 'Too many challenges, try again later');
+      }
       const room = manager.create({ mode: 'ai' });
       const player = room.addPlayer(nickname);
       room.addBot(difficulty);
       bind(socket, room, player);
+      rememberNickname(socket, nickname);
+      if (isChallenge) {
+        room.challengeGuest = socket.data.guestHash;
+        room.challengeIdentity = identity;
+        activeChallenge.set(identity, room.code);
+        // Rematches are new attempts, rate-limited like starts (the first start was counted above).
+        let first = true;
+        room.onNewGame = () => { beginChallenge(room, { limitKeys: first ? null : limitKeys }); first = false; };
+        room.onDispose = () => voidChallenge(room, 'room_closed'); // closed before the end → void
+      }
       room.players.forEach((x) => room.setReady(x.pid, true));
       room.startGame(player.pid);
       broadcast(room);
@@ -355,8 +488,8 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
         if (room.isEmpty()) manager.remove(code);
         return;
       }
-      // Matched / AI rooms are single-use: leaving a running matched game forfeits it.
-      if (room.isMatched) forfeit(room, player);
+      // Matched / AI rooms are single-use: leaving a running matched game or Joker Challenge forfeits it.
+      if (room.isMatched || liveChallenge(room)) forfeit(room, player);
       player.left = true;
       player.connected = false;
       player.socketId = null;
@@ -378,7 +511,11 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
     });
   });
 
-  return { matchmaker, stop: () => clearInterval(matchTicker) };
+  return {
+    matchmaker,
+    stop: () => { clearInterval(matchTicker); clearInterval(sweepLimits); },
+    hooks: { recordIfOver, broadcast }, // used by automated tests to end a game on the server side
+  };
 }
 
 module.exports = { attach };

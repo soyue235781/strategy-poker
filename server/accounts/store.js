@@ -9,6 +9,7 @@
  */
 const crypto = require('crypto');
 const { RANKED, eloDelta, kFor, softReset } = require('../../shared/ranked');
+const challengeStore = require('./challengeStore');
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const hash = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
@@ -178,6 +179,7 @@ class PgStore {
       create index if not exists sp_ranked_board on sp_ranked (season, mmr desc);
       delete from sp_sessions where expires_at < now();
     `);
+    await this._initChallenge(); // Joker Challenge tables (server/accounts/challengeStore.js)
   }
   async close() { await this.pool.end(); }
 
@@ -277,6 +279,10 @@ class PgStore {
     }
   }
 }
+
+// Joker Challenge / hall of fame methods (same API on both stores).
+Object.assign(MemoryStore.prototype, challengeStore.memory);
+Object.assign(PgStore.prototype, challengeStore.pg);
 
 function createStore(url = process.env.DATABASE_URL) {
   return url ? new PgStore(url) : new MemoryStore();

@@ -39,6 +39,7 @@
     NEED_OPPONENT: '상대방을 기다리는 중입니다.', ALREADY_SUBMITTED: '이미 제출했습니다.', CARD_NOT_OWNED: '보유하지 않은 카드입니다.',
     BAD_SUBMISSION: '카드 2장을 정확히 선택하세요.', BAN_PHASE: '먼저 밴을 확정하세요.', ALREADY_BANNED: '이미 밴을 확정했습니다.', BAD_BAN: '이번 라운드 중앙 카드만 밴할 수 있습니다.', BAD_PHASE: '지금은 할 수 없는 행동입니다.', SESSION_INVALID: '세션이 만료되었습니다.',
     RATE_LIMIT: '요청이 너무 많습니다. 잠시 후 다시 시도하세요.', ALREADY_IN_ROOM: '이미 방에 입장해 있습니다.',
+    CHALLENGE_ACTIVE: '진행 중인 조커 챌린지가 있습니다. 다른 창을 확인하세요.', CHALLENGE_LIMIT: '짧은 시간에 너무 많이 도전했습니다. 잠시 후 다시 시도하세요.',
     IN_QUEUE: '매칭 대기를 먼저 취소하세요.', LOGIN_REQUIRED: '랭크 게임은 Google 로그인 후 이용할 수 있습니다.',
     ALREADY_QUEUED: '다른 창에서 이미 랭크 매칭 중입니다.', NO_REMATCH: '랭크 게임은 재대결이 없습니다.', OPPONENT_LEFT: '상대방이 나갔습니다.', AUTH_FAILED: 'Google 로그인에 실패했습니다.', AUTH_EXPIRED: '로그인이 만료되었습니다. 다시 로그인하세요.',
   };
@@ -161,10 +162,14 @@
         client_id: config.googleClientId,
         callback: async (resp) => {
           const r = await call('auth:google', { credential: resp.credential });
-          if (!r.ok) return toast(errText(r));
+          if (!r.ok) return toast(errText(r) + ' 다시 시도할 수 있습니다.');
           setAccountToken(r.accountToken);
+          claimDismissed = true;
           signedIn(r.profile);
-          toast('로그인했습니다.');
+          announceClaim(r.profile.claim, true);
+          // This browser's anonymous records now belong to the account: start a fresh anonymous identity.
+          rotateGuest(false);
+          refreshChallenge();
         },
       });
       gisReady = true; render();
@@ -175,14 +180,30 @@
   async function resumeLogin() {
     if (!accountToken) return;
     const r = await call('auth:resume', { accountToken });
-    if (r.ok) signedIn(r.profile);
-    else if (r.error === 'AUTH_EXPIRED') { setAccountToken(null); account = null; render(); }
+    if (r.ok) { signedIn(r.profile); announceClaim(r.profile.claim, false); refreshChallenge(); }
+    else if (r.error === 'AUTH_EXPIRED') { setAccountToken(null); account = null; rotateGuest(true); render(); }
   }
   async function logout() {
     await call('auth:logout', { accountToken });
     setAccountToken(null); account = null;
     if (gisReady) google.accounts.id.disableAutoSelect();
+    rotateGuest(true); // new anonymous identity, so the next guest games are not mixed with the account
     render();
+  }
+  /** Ask the server for a new HttpOnly guest cookie; reconnect so the socket uses it. */
+  async function rotateGuest(reconnect) {
+    try { await fetch('/api/guest/rotate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); } catch (e) { return; }
+    if (reconnect && socket) { socket.disconnect(); socket.connect(); }
+  }
+  /** Tell the user what happened to this browser's anonymous Joker Challenge records at login. */
+  function announceClaim(claim, explicit) {
+    if (!claim) return;
+    if (claim.refused) { if (explicit) toast('이 브라우저의 조커 챌린지 기록은 이미 다른 계정에 등록되어 있어 옮기지 않았습니다.'); return; }
+    if (claim.error) { toast('조커 챌린지 기록 등록에 실패했습니다. 잠시 후 다시 로그인해 주세요.'); return; }
+    if (claim.hof && claim.hof.isNew) toast(`명예의 전당 No.${claim.hof.seq} 로 등록되었습니다!`);
+    else if (claim.hof) toast(`조커 격파 기록이 계정에 반영되었습니다. (누적 ${claim.hof.wins}회)`);
+    else if (claim.moved) toast(`비로그인 도전 기록 ${claim.moved}건을 계정에 옮겼습니다.`);
+    else if (explicit) toast('로그인했습니다.');
   }
   const statLine = (s) => `${s.games}전 ${s.wins}승 ${s.losses}패 ${s.draws}무` + (s.games ? ` · 승률 ${Math.round((s.wins / s.games) * 100)}%` : '');
   const tierOf = (key) => RK.TIERS.find((t) => t.key === key) || RK.TIERS[0];
@@ -236,18 +257,7 @@
       ['master', '마스터', '당신과 똑같은 공개 정보만으로 게임 전체 승률을 끝까지 계산하는 가장 강한 공정 AI입니다.'],
     ];
     const peek = Number(config.aiJokerPeek ?? 100);
-    const confirmJoker = () => {
-      openModal('조커 챌린지', h('div', { class: 'stack joker-confirm' },
-        h('div', { class: 'joker-title', text: '★ JOKER ★' }),
-        h('p', { text: '마스터 AI보다 더 깊이 계산하는 특별 도전 난이도입니다.' }),
-        peek > 0
-          ? h('p', { class: 'joker-warn', text: `정보 우위: 조커 AI는 당신의 개인 패 중 ${peek}%를 보고 시작합니다${peek >= 100 ? ' (전부 공개)' : ' (게임 시작 때 정해진 카드만, 도중에 바뀌지 않음)'}.` })
-          : h('p', { class: 'note', text: '현재 설정: 조커 AI도 당신의 패를 보지 못합니다.' }),
-        h('p', { class: 'note', text: '조커도 당신의 미공개 밴·제출 카드, 앞으로 나올 중앙 카드 순서는 알 수 없습니다.' }),
-        h('div', { class: 'row' },
-          h('button', { class: 'joker-btn', text: '도전 시작', onclick: () => start('joker') }),
-          h('button', { class: 'ghost', text: '뒤로', onclick: () => chooseAi(nickname, setErr) }))));
-    };
+    const confirmJoker = () => { closeModal(); openChallenge(); };
     openModal('AI 대전 난이도', h('div', { class: 'stack ai-levels' },
       LEVELS.map(([key, name, desc]) => h('button', { class: `ai-level${key === 'normal' ? ' primary' : ''}${key === 'master' ? ' master' : ''}`, onclick: () => start(key) },
         h('span', { class: 'ai-name', text: name }), h('span', { class: 'ai-desc', text: desc }))),
@@ -267,13 +277,126 @@
     }
     if (!config.googleClientId) return null;
     return h('div', { class: 'account-box' },
-      h('div', { id: 'gsi-btn', class: 'gsi-btn' }, !gisReady && h('span', { class: 'note', text: 'Google 로그인 불러오는 중…' })),
+      gsiSlot(),
       h('div', { class: 'note', text: '로그인하면 전적이 저장됩니다. 로그인 없이도 플레이할 수 있습니다.' }));
   }
+  const gsiSlot = () => h('div', { class: 'gsi-btn', 'data-gsi': '1' }, !gisReady && h('span', { class: 'note', text: 'Google 로그인 불러오는 중…' }));
+  /** Render Google's sign-in button into every empty slot on the page (home, challenge screen, popup). */
   function mountGoogleButton() {
-    const el = document.getElementById('gsi-btn');
-    if (!el || !gisReady) return;
-    google.accounts.id.renderButton(el, { type: 'standard', theme: 'filled_black', size: 'large', text: 'signin_with', shape: 'rectangular', locale: 'ko', width: 260 });
+    if (!gisReady) return;
+    document.querySelectorAll('[data-gsi="1"]').forEach((el) => {
+      el.dataset.gsi = 'done';
+      google.accounts.id.renderButton(el, { type: 'standard', theme: 'filled_black', size: 'large', text: 'signin_with', shape: 'rectangular', locale: 'ko', width: 260 });
+    });
+  }
+
+  // ---------- Joker Challenge & hall of fame ----------
+  let challengeOpen = false;
+  let challengeInfo = null; // from the server: global stats, hall of fame, my record (never trusted from the client)
+  let claimDismissed = false; // "등록하지 않고 나가기" for the guest-win popup of the current game
+  const pct = (r) => (r == null ? '-' : `${(r * 100).toFixed(r > 0 && r < 0.01 ? 2 : 1)}%`);
+  const fmtDate = (t) => { const d = new Date(t); return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`; };
+  async function refreshChallenge() {
+    if (!socket || !socket.connected) return;
+    const r = await call('challenge:info');
+    if (r.ok) { challengeInfo = r; if (challengeOpen || !view) render(); }
+  }
+  function openChallenge() {
+    if (!nickDraft.trim()) { homeError = ERR.BAD_NICKNAME; render(); return; }
+    challengeOpen = true; render(); refreshChallenge();
+  }
+  async function startChallenge() {
+    const go = async () => {
+      closeModal();
+      const r = await call('ai:start', { nickname: nickDraft, difficulty: 'joker' });
+      if (!r.ok) return toast(errText(r));
+      claimDismissed = false; challengeOpen = false;
+      saveSession({ code: r.code, token: r.token });
+    };
+    // First challenge in this browser: confirm the Joker's information advantage (and, logged in, public listing).
+    if (store.get('localStorage', 'sp_joker_ok') === '1') return go();
+    const peek = Number(config.aiJokerPeek ?? 100);
+    openModal('조커 챌린지 시작 전 안내', h('div', { class: 'stack joker-confirm' },
+      h('div', { class: 'joker-title', text: '★ JOKER ★' }),
+      peek > 0 && h('p', { class: 'joker-warn', text: `조커 AI는 당신의 개인 패 중 ${peek}%를 보고 시작합니다.` }),
+      account
+        ? h('p', { text: '로그인 상태입니다. 조커를 격파하면 확인 절차 없이 닉네임과 격파 기록이 명예의 전당에 공개 등록됩니다. (이메일·실명은 표시되지 않습니다.)' })
+        : h('p', { text: '비로그인 상태에서도 도전과 기록이 가능합니다. 격파하면 그 자리에서 Google 로그인으로 명예의 전당에 등록할 수 있습니다.' }),
+      h('p', { class: 'note', text: '도전 도중 나가거나 접속이 끊긴 뒤 돌아오지 않으면 실패로 기록됩니다.' }),
+      h('div', { class: 'row' },
+        h('button', { class: 'joker-btn', text: '확인하고 도전', onclick: () => { store.set('localStorage', 'sp_joker_ok', '1'); go(); } }),
+        h('button', { class: 'ghost', text: '취소', onclick: closeModal }))));
+  }
+  function statTile(label, value, cls) {
+    return h('div', { class: 'ch-tile' + (cls ? ' ' + cls : '') }, h('div', { class: 'ch-val', text: value }), h('div', { class: 'ch-label', text: label }));
+  }
+  function hofTable(list) {
+    if (!list.length) return h('p', { class: 'note', style: 'text-align:center', text: '아직 조커를 격파한 플레이어가 없습니다. 첫 번째 격파자가 되어 보세요!' });
+    return h('table', { class: 'res hof-table' },
+      h('tr', null, h('th', { text: 'No.' }), h('th', { text: '닉네임' }), h('th', { text: '첫 격파' }), h('th', { text: '점수' }), h('th', { text: '도전' }), h('th', { text: '누적' }), h('th', { text: '최단' })),
+      list.map((x) => {
+        const t = window.SP.challenge && window.SP.challenge.titleFor(x.seq);
+        return h('tr', { class: x.isMe ? 'me' : '', title: `AI ${x.aiVersion}` },
+          h('td', { class: 'hof-seq' + (x.seq === 1 ? ' first' : ''), text: x.seq }),
+          h('td', null, x.nickname, t && x.seq === 1 && h('span', { class: 'hof-title', text: ' ' + t.nameKo })),
+          h('td', { text: fmtDate(x.firstAt) }),
+          h('td', { text: `${x.firstScore[0]}:${x.firstScore[1]}` }),
+          h('td', { text: `${x.attemptsToFirst}회` }),
+          h('td', { text: `${x.wins}승` }),
+          h('td', { text: `${x.bestRounds}R` }));
+      }));
+  }
+  function renderChallenge() {
+    const ci = challengeInfo;
+    const peek = Number(ci ? ci.peek : config.aiJokerPeek ?? 100);
+    const cur = ci && ci.stats.current; const all = ci && ci.stats.all;
+    const me = ci && ci.me;
+    const back = () => { challengeOpen = false; render(); };
+    const unclaimed = me && !me.loggedIn && me.summary.unclaimedWins > 0;
+    return h('div', { class: 'center-screen' }, h('div', { class: 'card-panel stack challenge-panel' },
+      h('div', { class: 'joker-title', text: '★ JOKER CHALLENGE ★' }),
+      h('p', { class: 'ch-desc', text: '마스터를 넘어서는 최상위 AI 「조커」에 도전하세요. 횟수 제한 없이, 로그인하지 않아도 도전할 수 있습니다.' }),
+      peek > 0
+        ? h('p', { class: 'joker-warn', text: `정보 우위: 조커는 당신의 개인 패 중 ${peek}%를 보고 플레이합니다${peek >= 100 ? ' (전부 공개)' : ' (게임 시작 때 정해진 카드만)'}. 단, 미공개 밴·제출 카드와 앞으로 나올 중앙 카드는 알 수 없습니다.` })
+        : h('p', { class: 'note', text: '현재 설정: 조커도 당신의 패를 보지 못합니다.' }),
+      h('div', { class: 'divider', text: '전체 도전 현황' }),
+      ci
+        ? h('div', { class: 'ch-stats' },
+          statTile('누적 도전', cur.attempts.toLocaleString()), statTile('실패', cur.failures.toLocaleString()),
+          statTile('격파', cur.wins.toLocaleString(), 'win'), statTile('격파율', pct(cur.rate), 'rate'),
+          statTile('명예의 전당', `${ci.stats.hofCount}명`, 'hof'))
+        : h('p', { class: 'note', style: 'text-align:center', text: '불러오는 중…' }),
+      ci && h('p', { class: 'note', style: 'text-align:center', text: `현재 AI 버전 ${ci.aiVersion} · 정보 우위 ${ci.peek}% 기준` + (cur.draws ? ` · 무승부 ${cur.draws}` : '') + ` · 전체 기간: 도전 ${all.attempts} · 격파 ${all.wins} · 격파율 ${pct(all.rate)}` }),
+      ci && !ci.persistent && h('p', { class: 'note', style: 'text-align:center', text: '※ 서버에 DB가 연결되지 않아 재시작 시 기록이 초기화됩니다.' }),
+      me && h('div', { class: 'ch-me' },
+        h('b', { text: me.loggedIn ? '내 기록' : '이 브라우저의 기록 (비로그인)' }),
+        h('span', { text: ` 도전 ${me.summary.attempts} · 실패 ${me.summary.failures} · 격파 ${me.summary.wins}` }),
+        me.hof && h('div', { class: 'note', text: `명예의 전당 No.${me.hof.seq} · 누적 격파 ${me.hof.wins}회 · 최단 ${me.hof.bestRounds}라운드` })),
+      unclaimed && h('div', { class: 'claim-box' },
+        h('b', { text: `등록되지 않은 격파 기록이 ${me.summary.unclaimedWins}건 있습니다.` }),
+        h('p', { class: 'note', text: 'Google 로그인하면 이 브라우저의 기록과 함께 명예의 전당에 등록됩니다.' }),
+        config.googleClientId && gsiSlot()),
+      account
+        ? h('p', { class: 'note', text: '로그인 상태: 격파하면 닉네임과 기록이 명예의 전당에 자동으로 공개 등록됩니다. (이메일·실명 비공개)' })
+        : h('p', { class: 'note', text: '비로그인 상태: 기록은 이 브라우저에 연결되어 저장됩니다. 격파 후 로그인하면 명예의 전당에 등록할 수 있습니다.' }),
+      h('button', { class: 'joker-btn big', text: '조커에게 도전하기', onclick: startChallenge }),
+      h('div', { class: 'divider', text: '명예의 전당' }),
+      ci ? hofTable(ci.hof) : null,
+      h('p', { class: 'note', text: '격파 번호는 서버가 실제 격파 시점에 부여하며 바뀌지 않습니다(등록되지 않은 격파로 번호가 비어 있을 수 있습니다). 「도전」은 첫 격파까지 서버에서 확인 가능한 유효 도전 횟수입니다.' }),
+      h('button', { class: 'ghost', text: '메인 화면', onclick: back })));
+  }
+
+  /** Guest beat the Joker: offer to register the (already counted) win with a Google login. */
+  function claimPopup() {
+    document.getElementById('claim-pop')?.remove();
+    const pop = h('div', { id: 'claim-pop', class: 'modal claim-modal' }, h('div', { class: 'modal-box claim-box-pop' },
+      h('div', { class: 'joker-title', text: '조커를 격파했습니다!' }),
+      h('p', { text: '명예의 전당에 당신의 승리를 기록하시겠습니까? 로그인하면 격파 기록과 닉네임이 등록됩니다.' }),
+      h('div', { class: 'claim-login' }, h('div', { class: 'claim-label', text: 'Google 로그인 및 기록 등록' }),
+        config.googleClientId ? gsiSlot() : h('p', { class: 'note', text: '이 서버에는 Google 로그인이 설정되어 있지 않습니다.' })),
+      h('p', { class: 'note', text: '격파는 이미 전체 통계에 반영되었습니다. 지금 등록하지 않아도 30일 안에 이 브라우저에서 로그인하면 등록할 수 있습니다.' }),
+      h('button', { class: 'ghost', text: '등록하지 않고 나가기', onclick: () => { claimDismissed = true; pop.remove(); } })));
+    document.body.append(pop);
   }
   setInterval(() => {
     const el = document.getElementById('match-time');
@@ -283,7 +406,9 @@
   const call = (ev, payload) => new Promise((res) => socket.emit(ev, payload || {}, res));
   function saveSession(s) { session = s; if (s) store.set('sessionStorage', 'sp_session', JSON.stringify(s)); else store.del('sessionStorage', 'sp_session'); }
   function leaveLocal(msg) {
+    const wasChallenge = !!(view && view.challenge);
     saveSession(null); view = null; selected = []; showFinal = false; homeError = msg || '';
+    if (wasChallenge) { challengeOpen = true; refreshChallenge(); } // back to the challenge screen
     history.replaceState(null, '', location.pathname);
     render();
   }
@@ -368,7 +493,11 @@
       h('div', { class: 'mode-grid' },
         h('button', { class: 'primary', text: '빠른 대전', onclick: () => findMatch('quick') }),
         h('button', { class: 'ranked-btn', text: '랭크 게임', title: account ? '' : 'Google 로그인 필요', onclick: () => (account ? findMatch('ranked') : setErr(ERR.LOGIN_REQUIRED)) }),
-        h('button', { class: 'wide', text: 'AI 대전', onclick: vsAi })),
+        h('button', { text: 'AI 대전', onclick: vsAi }),
+        h('button', { class: 'joker-btn', text: '★ 조커 챌린지', onclick: () => { setErr(''); if (!nick.value.trim()) return setErr(ERR.BAD_NICKNAME); openChallenge(); } })),
+      challengeInfo && !account && challengeInfo.me.summary.unclaimedWins > 0 && h('div', { class: 'claim-box' },
+        h('b', { text: '명예의 전당에 등록되지 않은 조커 격파 기록이 있습니다.' }),
+        h('p', { class: 'note', text: 'Google 로그인하면 바로 등록됩니다.' })),
       !account && h('div', { class: 'note', style: 'text-align:center', text: '랭크 게임은 Google 로그인이 필요합니다.' }),
       h('div', { class: 'divider', text: '친구와 하기' }),
       h('button', { text: '방 만들기', onclick: () => enter('room:create', { nickname: nick.value }) }),
@@ -556,7 +685,8 @@
     const modeLabel = { quick: '빠른 대전', ranked: '랭크', ai: 'AI 대전' }[v.mode];
     const leaveMsg = v.mode === 'ranked' && g.state !== 'GAME_OVER'
       ? '지금 나가면 기권패로 처리되어 MMR이 내려갑니다. 나갈까요?'
-      : v.mode === 'quick' && g.state !== 'GAME_OVER' ? '지금 나가면 기권패로 처리됩니다. 나갈까요?' : '방을 나가면 진행 중인 게임이 종료됩니다. 나갈까요?';
+      : v.challenge && v.challenge.active ? '지금 나가면 조커 챌린지 실패(기권)로 기록됩니다. 나갈까요?'
+        : v.mode === 'quick' && g.state !== 'GAME_OVER' ? '지금 나가면 기권패로 처리됩니다. 나갈까요?' : '방을 나가면 진행 중인 게임이 종료됩니다. 나갈까요?';
     const top = h('div', { class: 'topbar' },
       modeLabel && h('span', { class: 'mode-tag ' + v.mode, text: modeLabel }),
       h('span', { class: 'dot ' + (opp.connected ? 'on' : 'off') }),
@@ -742,6 +872,7 @@
       } else rankLine = h('div', { class: 'rank-result note', text: account ? 'MMR 반영 중…' : '' });
     }
     const forfeitLine = res.forfeit && h('p', { class: 'note', style: 'text-align:center', text: res.forfeit === 'me' ? '기권패 처리되었습니다.' : '상대방 기권으로 승리했습니다.' });
+    const challengeLine = v.challenge && challengeResultLine(v.challenge);
     const sp = g.specialsUsed.length
       ? h('ul', null, g.specialsUsed.map((s) => {
         const who = s.who === 'me' ? me.nickname : opp.nickname;
@@ -754,7 +885,7 @@
     const box = h('div', { class: 'modal-box' },
       h('div', { class: 'final-title ' + title[1], text: title[0] }),
       h('div', { class: 'final-score', text: `${g.scores.me} : ${g.scores.opponent}` }),
-      rankLine, forfeitLine,
+      rankLine, forfeitLine, challengeLine,
       h('p', { class: 'note', style: 'text-align:center', text: `실제 진행 ${res.roundsPlayed}라운드 / 최대 ${g.totalRounds}라운드` }),
       h('table', { class: 'res' },
         h('tr', null, h('th', { text: '라운드' }), h('th', { text: '결과' }), h('th', { text: '내 족보' }), h('th', { text: '상대 족보' })),
@@ -763,18 +894,52 @@
       h('h3', { text: '특수 카드 사용 기록' }), sp,
       account && h('p', { class: 'note', style: 'text-align:center', text: `내 전적: ${statLine(account.stats)}` }),
       h('div', { class: 'row', style: 'margin-top:12px' },
-        canRematch && h('button', { class: 'primary', disabled: rematchSent, text: rematchSent ? '상대방 응답 대기 중…' : oppWants ? '재대결 수락' : '재대결', onclick: async () => { const r = await call('game:rematch'); if (!r.ok) toast(errText(r)); } }),
+        canRematch && h('button', { class: 'primary', disabled: rematchSent, text: rematchSent ? '상대방 응답 대기 중…' : oppWants ? '재대결 수락' : v.challenge ? '다시 도전' : '재대결', onclick: async () => { const r = await call('game:rematch'); if (!r.ok) toast(errText(r)); } }),
         h('button', { text: '라운드 결과 다시 보기', onclick: () => { showFinal = false; render(); } }),
         h('button', { text: '메인 화면', onclick: leaveRoom })));
     const m = document.getElementById('modal');
     m.replaceChildren(box); m.classList.remove('hidden'); m.onclick = null; m.dataset.final = '1';
   }
 
+  /** Joker Challenge outcome on the result screen, as recorded by the server. */
+  function challengeResultLine(c) {
+    const r = c.result;
+    const line = (cls, ...kids) => h('div', { class: 'ch-result ' + cls }, ...kids);
+    if (!r) return line('', '조커 챌린지 기록 중…');
+    if (r.status === 'void') return line('', '서버 문제로 이번 도전은 무효 처리되었습니다(통계 미반영).');
+    if (r.status === 'not_counted') return line('', '도전 횟수 제한을 넘어 이번 게임은 기록되지 않았습니다.');
+    if (r.status === 'error') return line('', '기록 저장 중 오류가 발생했습니다.');
+    if (r.result === 'win') {
+      if (r.status === 'registered' && r.hof) {
+        return line('win',
+          h('div', { class: 'joker-title', text: r.hof.isNew ? `명예의 전당 No.${r.hof.seq} 등록!` : `조커 격파! (명예의 전당 No.${r.hof.seq})` }),
+          h('div', { text: `첫 격파 ${r.hof.firstScore[0]}:${r.hof.firstScore[1]} · 누적 격파 ${r.hof.wins}회 · 최단 ${r.hof.bestRounds}라운드 · 첫 격파까지 ${r.hof.attemptsToFirst}회 도전` }));
+      }
+      if (r.status === 'anonymous') {
+        return line('win', h('div', { class: 'joker-title', text: '조커 격파!' }),
+          h('div', { text: '전체 통계에 반영되었습니다. 로그인하면 명예의 전당에 등록됩니다.' }),
+          !account && h('button', { class: 'small joker-btn', text: '명예의 전당 등록', onclick: () => { claimDismissed = false; render(); } }));
+      }
+      return line('win', '조커 격파! 전체 통계에 반영되었습니다.');
+    }
+    if (r.result === 'draw') return line('', '무승부로 기록되었습니다.');
+    return line('loss', r.result === 'forfeit' ? '조커 챌린지 실패(기권)로 기록되었습니다.' : '조커 챌린지 실패로 기록되었습니다.');
+  }
+  /** Show / hide the guest-win registration popup from the server's view of this game. */
+  function syncClaimPopup() {
+    const c = view && view.challenge && view.challenge.result;
+    const want = !!(c && c.result === 'win' && c.status === 'anonymous' && !account && !claimDismissed && view.game && view.game.state === 'GAME_OVER' && showFinal);
+    const pop = document.getElementById('claim-pop');
+    if (want && !pop) claimPopup();
+    else if (!want && pop) pop.remove();
+  }
+
   // ---------- render ----------
   function render() {
     const modal = document.getElementById('modal');
     let screen;
-    if (!view) { screen = renderHome(); }
+    if (!view && challengeOpen) { screen = renderChallenge(); }
+    else if (!view) { screen = renderHome(); }
     else if (!view.game) { screen = renderLobby(view); }
     else { screen = renderGame(view); }
     $app.replaceChildren(screen);
@@ -785,6 +950,8 @@
     const finalOpen = view && view.game && view.game.state === 'GAME_OVER' && showFinal;
     if (finalOpen) finalModal(view);
     else if (modal.dataset.final === '1') { modal.classList.add('hidden'); modal.dataset.final = ''; }
+    syncClaimPopup();
+    mountGoogleButton();
   }
 
   // ---------- networking ----------
@@ -795,6 +962,7 @@
       conn.classList.add('hidden');
       if (matching) { matching = null; render(); } // the server's queue does not survive a reconnect
       resumeLogin();
+      refreshChallenge();
       if (session) {
         const r = await call('room:rejoin', session);
         if (!r.ok) leaveLocal(r.error === 'SESSION_INVALID' ? '이전 방에 복귀할 수 없습니다. (서버가 재시작되었거나 방이 만료되었습니다.)' : errText(r));
@@ -814,7 +982,7 @@
         selected = selected.filter((id) => ids.has(id));
         if (v.game.mySubmission || v.game.state === 'ROUND_RESULT' || v.game.state === 'GAME_OVER') selected = [];
       }
-      if ((v.state === 'BAN_SELECTION' || v.state === 'CARD_SELECTION') && v.game && v.game.round === 1 && v.game.history.length === 0) { showFinal = false; animatedRound = 0; }
+      if ((v.state === 'BAN_SELECTION' || v.state === 'CARD_SELECTION') && v.game && v.game.round === 1 && v.game.history.length === 0) { showFinal = false; animatedRound = 0; claimDismissed = false; }
       render();
     });
     render();

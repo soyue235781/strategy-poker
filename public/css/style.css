@@ -420,3 +420,29 @@ button.ai-level.joker:hover:not(:disabled) { --bc: #ff5dd0; }
 .joker-warn { background: #3b0f2c; color: #ffd6a0; padding: 8px 10px; box-shadow: 0 -3px 0 0 var(--gold), 0 3px 0 0 var(--gold), -3px 0 0 0 var(--gold), 3px 0 0 0 var(--gold); }
 button.joker-btn { background: var(--gold); color: var(--ink); --bc: #ff5dd0; }
 button.joker-btn:hover:not(:disabled) { background: var(--gold2); }
+/* ---------- Joker Challenge & hall of fame ---------- */
+.challenge-panel { max-width: 720px; }
+.challenge-panel .ch-desc { text-align: center; }
+.ch-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.ch-tile { background: var(--ink); padding: 8px 4px; text-align: center; }
+.ch-tile .ch-val { font-size: 22px; color: var(--text); }
+.ch-tile .ch-label { font-size: 12px; color: var(--muted, #a99bc7); letter-spacing: .08em; }
+.ch-tile.win .ch-val { color: var(--win, #5ee07a); }
+.ch-tile.rate .ch-val, .ch-tile.hof .ch-val { color: var(--gold); }
+.ch-me { background: var(--ink); padding: 8px 10px; text-align: center; }
+.claim-box { background: #3b0f2c; color: #ffd6a0; padding: 10px 12px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  box-shadow: 0 -3px 0 0 var(--gold), 0 3px 0 0 var(--gold), -3px 0 0 0 var(--gold), 3px 0 0 0 var(--gold); }
+button.joker-btn.big { font-size: 20px; padding: 14px; }
+.hof-table td, .hof-table th { text-align: center; }
+.hof-table tr.me td { color: var(--gold2); }
+.hof-seq { color: var(--gold); }
+.hof-seq.first { color: #ff5dd0; }
+.hof-title { color: #ff5dd0; font-size: 12px; }
+.ch-result { text-align: center; margin: 8px 0; padding: 8px; background: var(--ink); display: flex; flex-direction: column; gap: 4px; align-items: center; }
+.ch-result.win { box-shadow: 0 -3px 0 0 var(--gold), 0 3px 0 0 var(--gold), -3px 0 0 0 var(--gold), 3px 0 0 0 var(--gold); }
+.ch-result.loss { color: var(--loss); }
+.claim-modal { z-index: 45; }
+.claim-box-pop { max-width: 460px; text-align: center; display: flex; flex-direction: column; gap: 12px; align-items: center; }
+.claim-login { background: var(--ink); padding: 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; }
+.claim-label { color: var(--gold); letter-spacing: .06em; }
+@media (max-width: 560px) { .ch-stats { grid-template-columns: repeat(3, 1fr); } .hof-table { font-size: 12px; } }

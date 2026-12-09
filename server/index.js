@@ -9,6 +9,7 @@ const { createStore } = require('./accounts/store');
 const { createGoogleVerifier, clientId } = require('./accounts/google');
 const { AiPool } = require('./ai/pool');
 const { clampRatio } = require('./ai/oracle');
+const { guestCookie, rotateHandler } = require('./accounts/guest');
 
 function createServer({ shuffle, ttlMs, store, verifyGoogle, forfeitGraceMs, botDelay, aiWorkers, aiJokerPeek } = {}) {
   const app = express();
@@ -21,9 +22,12 @@ function createServer({ shuffle, ttlMs, store, verifyGoogle, forfeitGraceMs, bot
   const aiPool = new AiPool(aiWorkers === undefined ? {} : { size: aiWorkers });
   // Joker difficulty: share of the opponent hand it may see (server-only option, 0..100, default 100).
   const jokerPeek = clampRatio(aiJokerPeek !== undefined ? aiJokerPeek : process.env.AI_JOKER_PEEK ?? 100);
-  const { matchmaker, stop } = attach(io, manager, { store, verifyGoogle: verifyGoogle || createGoogleVerifier(), forfeitGraceMs, botDelay, aiPool, aiJokerPeek: jokerPeek });
+  const { matchmaker, stop, hooks } = attach(io, manager, { store, verifyGoogle: verifyGoogle || createGoogleVerifier(), forfeitGraceMs, botDelay, aiPool, aiJokerPeek: jokerPeek });
 
   app.get('/healthz', (req, res) => res.json({ ok: true }));
+  app.use(guestCookie); // anonymous Joker Challenge identity (HttpOnly cookie)
+  // New anonymous identity (logout). Same-origin JSON POST only.
+  app.post('/api/guest/rotate', (req, res, next) => (req.headers['content-type'] === 'application/json' ? next() : res.status(415).end()), rotateHandler);
   // Public config for the browser. The Google client ID is public by design; the Joker peek
   // percentage is shown to players before they start a Joker challenge.
   app.get('/api/config', (req, res) => res.json({ googleClientId: clientId(), statsPersistent: store.persistent, aiJokerPeek: jokerPeek }));
@@ -36,7 +40,7 @@ function createServer({ shuffle, ttlMs, store, verifyGoogle, forfeitGraceMs, bot
     for (const code of [...manager.rooms.keys()]) manager.remove(code);
     io.close(() => resolve());
   }).then(() => store.close());
-  return { app, server, io, manager, store, matchmaker, aiPool, ready, close };
+  return { app, server, io, manager, store, matchmaker, aiPool, hooks, ready, close };
 }
 
 if (require.main === module) {
