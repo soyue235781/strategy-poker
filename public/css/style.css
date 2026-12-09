@@ -402,3 +402,21 @@ button.ban-btn:hover:not(:disabled) { background: #ff8a9a; }
   .ban-x { font-size: 34px; }
   .ban-stamp { font-size: 13px; }
 }
+
+/* ================= AI difficulty picker ================= */
+.ai-levels { gap: 6px; }
+button.ai-level { display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 2px; padding: 8px 12px; width: 100%; }
+button.ai-level .ai-name { font-size: 16px; }
+button.ai-level .ai-desc { font-size: 12px; line-height: 1.4; color: var(--muted); }
+button.ai-level.primary .ai-desc { color: #3b3220; }
+button.ai-level.master { background: #1d2b4a; --bc: var(--accent); }
+button.ai-level.master .ai-name { color: #bcd6ff; }
+button.ai-level.joker { margin-top: 8px; background: repeating-linear-gradient(45deg, #3b0f2c 0 6px, #2a0a20 6px 12px); --bc: var(--gold); }
+button.ai-level.joker .ai-name { color: var(--gold); letter-spacing: .06em; }
+button.ai-level.joker .ai-desc { color: #ffd6a0; }
+button.ai-level.joker:hover:not(:disabled) { --bc: #ff5dd0; }
+.joker-confirm { text-align: left; }
+.joker-title { text-align: center; color: var(--gold); font-size: 22px; letter-spacing: .2em; text-shadow: 3px 3px 0 #7a1f5c; }
+.joker-warn { background: #3b0f2c; color: #ffd6a0; padding: 8px 10px; box-shadow: 0 -3px 0 0 var(--gold), 0 3px 0 0 var(--gold), -3px 0 0 0 var(--gold), 3px 0 0 0 var(--gold); }
+button.joker-btn { background: var(--gold); color: var(--ink); --bc: #ff5dd0; }
+button.joker-btn:hover:not(:disabled) { background: var(--gold2); }

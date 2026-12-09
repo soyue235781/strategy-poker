@@ -7,8 +7,10 @@ const RoomManager = require('./game/RoomManager');
 const { attach } = require('./socket');
 const { createStore } = require('./accounts/store');
 const { createGoogleVerifier, clientId } = require('./accounts/google');
+const { AiPool } = require('./ai/pool');
+const { clampRatio } = require('./ai/oracle');
 
-function createServer({ shuffle, ttlMs, store, verifyGoogle, forfeitGraceMs, botDelay } = {}) {
+function createServer({ shuffle, ttlMs, store, verifyGoogle, forfeitGraceMs, botDelay, aiWorkers, aiJokerPeek } = {}) {
   const app = express();
   app.disable('x-powered-by');
   const server = http.createServer(app);
@@ -16,21 +18,25 @@ function createServer({ shuffle, ttlMs, store, verifyGoogle, forfeitGraceMs, bot
   const manager = new RoomManager({ shuffle, ttlMs: ttlMs || Number(process.env.ROOM_TTL_MS) || undefined });
   store = store || createStore();
   manager.startSweeper();
-  const { matchmaker, stop } = attach(io, manager, { store, verifyGoogle: verifyGoogle || createGoogleVerifier(), forfeitGraceMs, botDelay });
+  const aiPool = new AiPool(aiWorkers === undefined ? {} : { size: aiWorkers });
+  // Joker difficulty: share of the opponent hand it may see (server-only option, 0..100, default 100).
+  const jokerPeek = clampRatio(aiJokerPeek !== undefined ? aiJokerPeek : process.env.AI_JOKER_PEEK ?? 100);
+  const { matchmaker, stop } = attach(io, manager, { store, verifyGoogle: verifyGoogle || createGoogleVerifier(), forfeitGraceMs, botDelay, aiPool, aiJokerPeek: jokerPeek });
 
   app.get('/healthz', (req, res) => res.json({ ok: true }));
-  // Public config for the browser. The Google client ID is public by design.
-  app.get('/api/config', (req, res) => res.json({ googleClientId: clientId(), statsPersistent: store.persistent }));
+  // Public config for the browser. The Google client ID is public by design; the Joker peek
+  // percentage is shown to players before they start a Joker challenge.
+  app.get('/api/config', (req, res) => res.json({ googleClientId: clientId(), statsPersistent: store.persistent, aiJokerPeek: jokerPeek }));
   app.use('/shared', express.static(path.join(__dirname, '..', 'shared')));
   app.use(express.static(path.join(__dirname, '..', 'public')));
 
   const ready = store.init();
   const close = () => new Promise((resolve) => {
-    stop(); manager.stop();
+    stop(); manager.stop(); aiPool.close();
     for (const code of [...manager.rooms.keys()]) manager.remove(code);
     io.close(() => resolve());
   }).then(() => store.close());
-  return { app, server, io, manager, store, matchmaker, ready, close };
+  return { app, server, io, manager, store, matchmaker, aiPool, ready, close };
 }
 
 if (require.main === module) {

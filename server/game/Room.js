@@ -2,6 +2,7 @@
 const { STATES } = require('../../shared/constants');
 const Player = require('./Player');
 const Game = require('./Game');
+const { STYLE_KEYS } = require('../ai/engine/config');
 const { GameError, assertTransition } = require('../utils/errors');
 
 const S = STATES;
@@ -40,12 +41,18 @@ class Room {
 
   /** Seat an AI opponent (server-driven, never has a socket). */
   addBot(difficulty) {
-    const names = { easy: '쉬움', normal: '보통', hard: '어려움' };
+    const names = { easy: '쉬움', normal: '보통', hard: '어려움', master: '마스터', joker: '조커' };
     const p = this.addPlayer(`AI (${names[difficulty] || difficulty})`);
     p.isBot = true;
     p.difficulty = difficulty;
     p.connected = true;
     return p;
+  }
+
+  /** The bot's play style is drawn at the start of every game and kept until it ends. */
+  _pickBotStyle() {
+    const b = this.bot;
+    if (b) b.style = STYLE_KEYS[Math.floor(Math.random() * STYLE_KEYS.length)];
   }
   get bot() { return this.players.find((p) => p.isBot) || null; }
   get isMatched() { return this.mode === 'quick' || this.mode === 'ranked'; }
@@ -84,6 +91,7 @@ class Room {
   _newGame() {
     this.game = new Game({ shuffle: this.shuffle });
     this.players.forEach((p) => { p.rematch = false; });
+    this._pickBotStyle();
     this.notice = null;
     this.touch();
   }
@@ -136,7 +144,7 @@ class Room {
   allDisconnected() { return this.players.every((p) => p.isBot || !p.connected); }
   humans() { return this.players.filter((p) => !p.isBot); }
 
-  dispose() { clearTimeout(this.botTimer); this.botTimer = null; this.players.forEach((p) => clearTimeout(p.forfeitTimer)); }
+  dispose() { clearTimeout(this.botTimer); this.botTimer = null; this.disposed = true; this.players.forEach((p) => clearTimeout(p.forfeitTimer)); }
 
   /** Everything a given player may know. Never contains tokens or hidden cards. */
   viewFor(pid) {

@@ -140,7 +140,7 @@
   let codeDraft = new URLSearchParams(location.search).get('room') || '';
 
   // ---------- account (Google login) & quick match ----------
-  let config = { googleClientId: '', statsPersistent: false };
+  let config = { googleClientId: '', statsPersistent: false, aiJokerPeek: 100 };
   let account = null; // {nickname, stats} once the server accepted our login
   let accountToken = store.get('localStorage', 'sp_account');
   let gisReady = false;
@@ -229,11 +229,32 @@
       if (!r.ok) return setErr(errText(r));
       saveSession({ code: r.code, token: r.token });
     };
-    openModal('AI 대전 난이도', h('div', { class: 'stack' },
-      h('button', { text: '쉬움', onclick: () => start('easy') }),
-      h('button', { class: 'primary', text: '보통', onclick: () => start('normal') }),
-      h('button', { text: '어려움', onclick: () => start('hard') }),
-      h('p', { class: 'note', text: 'AI는 상대와 같은 공개 정보만 보고 판단합니다. AI 대전은 전적·MMR에 반영되지 않습니다.' })));
+    const LEVELS = [
+      ['easy', '쉬움', '기본 족보만 보고 냅니다. 실수가 많아 처음 배우기 좋습니다.'],
+      ['normal', '보통', '상대 패를 확률로 추정하고 이번 라운드 승률을 계산합니다. 강한 카드를 조금 아낍니다.'],
+      ['hard', '어려움', '카드 가치를 상황에 따라 다시 계산하고, 상대 성향을 읽고, 질 라운드는 버리기도 합니다.'],
+      ['master', '마스터', '당신과 똑같은 공개 정보만으로 게임 전체 승률을 끝까지 계산하는 가장 강한 공정 AI입니다.'],
+    ];
+    const peek = Number(config.aiJokerPeek ?? 100);
+    const confirmJoker = () => {
+      openModal('조커 챌린지', h('div', { class: 'stack joker-confirm' },
+        h('div', { class: 'joker-title', text: '★ JOKER ★' }),
+        h('p', { text: '마스터 AI보다 더 깊이 계산하는 특별 도전 난이도입니다.' }),
+        peek > 0
+          ? h('p', { class: 'joker-warn', text: `정보 우위: 조커 AI는 당신의 개인 패 중 ${peek}%를 보고 시작합니다${peek >= 100 ? ' (전부 공개)' : ' (게임 시작 때 정해진 카드만, 도중에 바뀌지 않음)'}.` })
+          : h('p', { class: 'note', text: '현재 설정: 조커 AI도 당신의 패를 보지 못합니다.' }),
+        h('p', { class: 'note', text: '조커도 당신의 미공개 밴·제출 카드, 앞으로 나올 중앙 카드 순서는 알 수 없습니다.' }),
+        h('div', { class: 'row' },
+          h('button', { class: 'joker-btn', text: '도전 시작', onclick: () => start('joker') }),
+          h('button', { class: 'ghost', text: '뒤로', onclick: () => chooseAi(nickname, setErr) }))));
+    };
+    openModal('AI 대전 난이도', h('div', { class: 'stack ai-levels' },
+      LEVELS.map(([key, name, desc]) => h('button', { class: `ai-level${key === 'normal' ? ' primary' : ''}${key === 'master' ? ' master' : ''}`, onclick: () => start(key) },
+        h('span', { class: 'ai-name', text: name }), h('span', { class: 'ai-desc', text: desc }))),
+      h('button', { class: 'ai-level joker', onclick: confirmJoker },
+        h('span', { class: 'ai-name', text: '★ 조커 (특별 도전)' }),
+        h('span', { class: 'ai-desc', text: peek > 0 ? `마스터를 넘어서는 최상위 AI. 당신의 패 ${peek}%를 보고 플레이합니다.` : '마스터를 넘어서는 최상위 AI.' })),
+      h('p', { class: 'note', text: 'AI 성향(공격형·수비형·실리형·분석형·변칙형·적응형)은 게임마다 무작위로 정해집니다. 조커를 제외한 AI는 상대와 같은 공개 정보만 봅니다. AI 대전은 전적·MMR에 반영되지 않습니다.' })));
   }
   function accountBox() {
     if (account) {

@@ -11,12 +11,13 @@ const { GameError } = require('../utils/errors');
 const { cleanNickname, normalizeRoomCode } = require('../utils/validate');
 const Matchmaker = require('../game/Matchmaker');
 const bot = require('../ai/bot');
+const { oracleFor } = require('../ai/oracle');
 const { RANKED, tierFor, seasonKey, seasonEnd } = require('../../shared/ranked');
 
 const MATCH_MODES = ['quick', 'ranked'];
-const AI_LEVELS = ['easy', 'normal', 'hard'];
+const AI_LEVELS = bot.AI_LEVELS; // easy normal hard master joker
 
-function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORFEIT_GRACE_MS, botDelay = [900, 2100] }) {
+function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORFEIT_GRACE_MS, botDelay = [900, 2100], aiPool, aiJokerPeek = 100 }) {
   const matchmaker = new Matchmaker();
 
   function broadcast(room) {
@@ -78,17 +79,39 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
   }
 
   // ---------- AI ----------
+  /** Ask the AI pool for this bot's decision, then apply it if the game is still where it was. */
+  function thinkAndAct(room, b, g, seat) {
+    const phaseOf = (s) => (s === 'BAN_SELECTION' ? 'ban' : s === 'CARD_SELECTION' || s === 'WAITING_FOR_OPPONENT' ? 'submit' : s);
+    const phase = phaseOf(g.state); const round = g.round;
+    // stale = room closed, new game, or we moved past this decision (the human acting meanwhile is fine)
+    const gone = () => manager.get(room.code) !== room || room.game !== g;
+    const stale = () => gone() || g.round !== round || phaseOf(g.state) !== phase;
+    const opts = { difficulty: b.difficulty, style: b.style, budgetMs: (bot.DIFFICULTY[b.difficulty] || {}).budgetMs };
+    // Joker only: fixed partial view of the opponent hand, computed here and passed as data.
+    if (b.difficulty === 'joker') opts.oracle = oracleFor(g, seat, aiJokerPeek);
+    room.botBusy = true;
+    aiPool.decide(g.viewFor(seat), opts, stale).then((out) => {
+      room.botBusy = false;
+      if (!out || stale()) { if (!gone()) scheduleBot(room); return; }
+      try {
+        if (out.action === 'ban') room.ban(b.pid, out.cardId); else room.submit(b.pid, out.cardIds);
+      } catch (err) { if (!(err instanceof GameError)) console.error('[bot]', err); }
+      broadcast(room);
+      scheduleBot(room);
+    });
+  }
+
   function scheduleBot(room) {
     const b = room.bot;
     const g = room.game;
-    if (!b || !g || room.botTimer || manager.get(room.code) !== room) return;
+    if (!b || !g || room.botTimer || room.botBusy || manager.get(room.code) !== room) return;
     const seat = room.seatOf(b.pid);
     let action = null; let delay = 0;
     if (g.state === 'BAN_SELECTION' && !g.bans[seat]) {
-      action = () => room.ban(b.pid, bot.chooseBan(g.viewFor(seat), b.difficulty));
+      action = () => thinkAndAct(room, b, g, seat);
       delay = botDelay[0] * 0.6 + Math.random() * (botDelay[1] - botDelay[0]) * 0.5;
     } else if ((g.state === 'CARD_SELECTION' || g.state === 'WAITING_FOR_OPPONENT') && !g.pending[seat]) {
-      action = () => room.submit(b.pid, bot.choose(g.viewFor(seat), b.difficulty));
+      action = () => thinkAndAct(room, b, g, seat);
       delay = botDelay[0] + Math.random() * (botDelay[1] - botDelay[0]);
     } else if (g.state === 'ROUND_RESULT' && !g.nextReady[seat]) {
       action = () => room.nextRound(b.pid); delay = 200;
@@ -96,9 +119,11 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
       action = () => room.rematch(b.pid); delay = 600;
     }
     if (!action) return;
+    const isDecision = g.state === 'BAN_SELECTION' || g.state === 'CARD_SELECTION' || g.state === 'WAITING_FOR_OPPONENT';
     room.botTimer = setTimeout(() => {
       room.botTimer = null;
       if (manager.get(room.code) !== room || room.game !== g) return;
+      if (isDecision) { action(); return; } // thinkAndAct applies, broadcasts and reschedules itself
       try { action(); } catch (err) { if (!(err instanceof GameError)) console.error('[bot]', err); }
       broadcast(room);
       scheduleBot(room);
