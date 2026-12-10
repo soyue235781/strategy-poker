@@ -47,9 +47,9 @@ class Room {
    * Seat an AI opponent (server-driven, never has a socket, never an account).
    * virtualMmr: ranked AI only — fixed rating the player's Elo is computed against.
    */
-  addBot(difficulty, { virtualMmr = null, tier = null } = {}) {
+  addBot(difficulty, { virtualMmr = null, tier = null, name = null } = {}) {
     const names = { easy: '쉬움', normal: '보통', hard: '어려움', master: '마스터', joker: '조커' };
-    const p = this.addPlayer(`AI (${names[difficulty] || difficulty})`);
+    const p = this.addPlayer(name || `AI (${names[difficulty] || difficulty})`);
     p.isBot = true;
     p.difficulty = difficulty;
     p.virtualMmr = virtualMmr;

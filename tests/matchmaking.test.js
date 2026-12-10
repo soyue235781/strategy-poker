@@ -160,7 +160,7 @@ test('quick: real players first; a lone guest gets an AI after the wait, labelle
   assert.equal(g.found.vsAi, true);
   assert.equal(g.view.mode, 'quick');
   const opp = g.view.players[1 - g.view.you];
-  assert.equal(opp.isBot, true); assert.match(opp.nickname, /^AI \(/);
+  assert.equal(opp.isBot, true); assert.doesNotMatch(opp.nickname, /AI/, 'matchmade AI gets a random nickname'); assert.notEqual(opp.nickname, 'Guest');
   assert.ok(['easy', 'normal', 'hard'].includes(opp.aiLevel), 'never master / joker in quick');
   await playVsBot(g);
   await sleep(100);

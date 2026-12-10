@@ -274,7 +274,6 @@
         h('div', { class: 'acc-title', text: 'GOOGLE 로그인됨' }),
         account.ranked && rankedBox(account.ranked),
         h('div', { class: 'acc-stats', text: '전체 ' + statLine(account.stats) }),
-        account.stats.vsAi && account.stats.vsAi.games > 0 && h('div', { class: 'note', text: `그중 AI 상대 ${statLine(account.stats.vsAi)}` }),
         !config.statsPersistent && h('div', { class: 'note', text: '※ 서버에 DB가 연결되지 않아 재시작 시 전적이 초기화됩니다.' }),
         h('div', { class: 'row' }, h('button', { class: 'small ghost', text: '순위표', onclick: showLeaderboard }), h('button', { class: 'small ghost', text: '로그아웃', onclick: logout })));
     }

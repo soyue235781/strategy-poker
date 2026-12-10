@@ -8,6 +8,7 @@
  *  - Clients only send intentions (card ids, ready flag). All results are computed here.
  */
 const { GameError } = require('../utils/errors');
+const { randomBotName } = require('../ai/botNames');
 const { cleanNickname, normalizeRoomCode } = require('../utils/validate');
 const Matchmaker = require('../game/Matchmaker');
 const bot = require('../ai/bot');
@@ -380,7 +381,8 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
       const difficulty = e.mode === 'quick' ? pickQuickDifficulty(cfg) : e.ai.difficulty;
       const room = manager.create({ mode: e.mode, season: e.mode === 'ranked' ? e.season : null, turn: cfg.turn });
       const player = room.addPlayer(e.nickname);
-      room.addBot(difficulty, e.mode === 'ranked' ? { virtualMmr: e.ai.mmr, tier: tierFor(e.ai.mmr).key } : {});
+      const name = randomBotName(e.nickname); // matchmade AI gets a random player-like nickname
+      room.addBot(difficulty, e.mode === 'ranked' ? { virtualMmr: e.ai.mmr, tier: tierFor(e.ai.mmr).key, name } : { name });
       s.data.queued = false;
       bind(s, room, player);
       startMatchedRoom(room);
