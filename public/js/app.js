@@ -592,7 +592,13 @@
     } else {
       box.append(h('p', { class: 'note', text: '개인 카드 2장을 선택하면, 사용 가능한 중앙 카드 3장과 조합한 예상 족보가 표시됩니다.' }));
     }
-    box.append(h('h3', { text: '족보 순위표' }), handTable(active));
+    // Collapsible (tap the title) so the card tracker below is reachable on phones; remembered per browser.
+    const open = store.get('localStorage', 'sp_hands_open') !== '0';
+    box.append(h('h3', { class: 'fold' + (open ? ' open' : ''), role: 'button', tabindex: '0', 'aria-expanded': String(open),
+      onclick: () => { store.set('localStorage', 'sp_hands_open', open ? '0' : '1'); render(); },
+      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } },
+    h('span', { class: 'fold-arrow', text: open ? '▼' : '▶' }), ' 족보 순위표', !open && h('span', { class: 'note', text: ' (눌러서 펼치기)' })),
+    ...(open ? [handTable(active)] : []));
     return box;
   }
 
