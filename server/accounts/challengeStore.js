@@ -30,6 +30,7 @@ const crypto = require('crypto');
 const { CHALLENGE } = require('../../shared/challenge');
 
 const TTL_MS = CHALLENGE.REGISTER_TTL_DAYS * 86400000;
+const ORPHAN_PENDING_MS = 24 * 3600 * 1000; // pending this long = dead, even from another (deleted) service
 const STALE_PENDING_MS = 10 * 60 * 1000; // another process's unfinished games become void after this
 // Which deployment wrote a row: "<service>:<process>". Render sets RENDER_SERVICE_ID per service.
 const SERVICE = String(process.env.RENDER_SERVICE_ID || process.env.SP_SERVICE || 'local').replace(/:/g, '-');
@@ -223,11 +224,14 @@ const pg = {
   async voidStaleChallenges() {
     await this.pool.query(
       `update sp_challenges set result = 'void', void_reason = 'server_restart', ended_at = now()
-       where result = 'pending' and coalesce(instance, '') <> $1 and started_at < now() - ($2 || ' milliseconds')::interval
-         and (split_part(coalesce(instance, ''), ':', 1) = $3 or position(':' in coalesce(instance, '')) = 0)`,
-      // Only this Render service's own leftovers (+ rows from before service tagging): two services
-      // sharing one DB (e.g. strategy-poker and rivotal) must not void each other's live games.
-      [INSTANCE, String(STALE_PENDING_MS), SERVICE]);
+       where result = 'pending' and coalesce(instance, '') <> $1 and (
+         (started_at < now() - ($2 || ' milliseconds')::interval
+           and (split_part(coalesce(instance, ''), ':', 1) = $3 or position(':' in coalesce(instance, '')) = 0))
+         or started_at < now() - ($4 || ' milliseconds')::interval)`,
+      // This Render service's own leftovers (+ rows from before service tagging) after 10 minutes:
+      // two services sharing one DB (strategy-poker and rivotal) must not void each other's live
+      // games. Anything still pending after 24 h is dead whoever wrote it (e.g. a deleted service).
+      [INSTANCE, String(STALE_PENDING_MS), SERVICE, String(ORPHAN_PENDING_MS)]);
   },
   /** Recompute / create the hall-of-fame entry of a (locked) user inside a transaction. */
   async _refreshHof(q, userId) {

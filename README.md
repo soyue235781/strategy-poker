@@ -71,7 +71,7 @@ git push -u origin main
 
 ### RIVOTAL 신규 서비스 (기존 서비스와 병행)
 
-`render-rivotal.yaml`은 `render.yaml`과 같은 빌드·실행·무료 플랜 설정에 서비스 이름만 `rivotal`로 바꾼 파일입니다(예상 주소 https://rivotal.onrender.com). Render → **New → Blueprint** → 이 저장소 → **Blueprint Path**에 `render-rivotal.yaml`을 입력합니다. `DATABASE_URL`은 생성 중 입력란이 뜨면 기존 서비스와 같은 값을 넣습니다(계정·전적·랭크·명예의 전당 공유). Google Cloud Console의 OAuth 클라이언트 **승인된 JavaScript 원본**에 `https://rivotal.onrender.com`을 추가해야 로그인이 됩니다. 두 서비스가 같은 DB를 써도, 서버 재시작 시 정리하는 미완료 챌린지는 자기 서비스(`RENDER_SERVICE_ID`) 기록만 대상으로 합니다. 방·매칭 대기열은 서버마다 따로라 두 주소의 플레이어끼리는 매칭되지 않습니다.
+`render-rivotal.yaml`은 `render.yaml`과 같은 빌드·실행·무료 플랜 설정에 서비스 이름만 `rivotal`로 바꾼 파일입니다(예상 주소 https://rivotal.onrender.com). Render → **New → Blueprint** → 이 저장소 → **Blueprint Path**에 `render-rivotal.yaml`을 입력합니다. `DATABASE_URL`은 생성 중 입력란이 뜨면 기존 서비스와 같은 값을 넣습니다(계정·전적·랭크·명예의 전당 공유). Google Cloud Console의 OAuth 클라이언트 **승인된 JavaScript 원본**에 `https://rivotal.onrender.com`을 추가해야 로그인이 됩니다. 두 서비스가 같은 DB를 써도, 서버 재시작 시 정리하는 미완료 챌린지는 자기 서비스(`RENDER_SERVICE_ID`) 기록만 대상으로 합니다(24시간이 지난 미완료 기록은 서비스와 관계없이 무효 처리 — 기존 서비스를 삭제해도 '진행 중'으로 남지 않음). 기존 서비스를 삭제할 때 **DB(Neon/Supabase)는 지우지 마세요.** 방·매칭 대기열은 서버마다 따로라 두 주소의 플레이어끼리는 매칭되지 않습니다.
 
 ## 빠른 대전 / Google 로그인 / 전적
 
