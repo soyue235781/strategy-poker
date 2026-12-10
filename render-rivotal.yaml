@@ -1,6 +1,6 @@
-# RIVOTAL — second Render web service from the same repository (render.yaml / strategy-poker stays as is).
-# Create it in Render: New → Blueprint → this repo → Blueprint Path: render-rivotal.yaml
-# Expected address: https://rivotal.onrender.com
+# RIVOTAL — the official Render web service: https://rivotal.onrender.com
+# Created in Render with: New → Blueprint → this repo → Blueprint Path: render-rivotal.yaml
+# (render.yaml is the blueprint of the earlier "strategy-poker" service and is kept unchanged.)
 services:
   - type: web
     name: rivotal
@@ -12,7 +12,10 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 20
-      # DATABASE_URL: set in the Render dashboard (same value as the strategy-poker service, so the
-      # existing accounts, stats, ranked and hall of fame are shared). Never commit it here.
+      # DATABASE_URL: set in the Render dashboard (the same Postgres the earlier service used, so
+      # accounts, stats, MMR, seasons, Joker Challenge and hall of fame carry over). Never commit it.
       - key: DATABASE_URL
         sync: false
+      # Optional matchmaking / ranked / timer settings (defaults in server/game/matchConfig.js):
+      # AI_MATCH_QUICK, AI_MATCH_RANKED, AI_MATCH_RANKED_MAX_MMR, JOKER_TIER_SIZE,
+      # TURN_BAN_SEC, TURN_SUBMIT_SEC, TURN_MAX_TIMEOUTS, MATCH_CONFIG (JSON) — see README.

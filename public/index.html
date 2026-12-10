@@ -2,17 +2,85 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Strategy Poker</title>
-  <link rel="icon" href="data:,">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Rivotal — 전략과 심리전의 무료 카드게임</title>
+  <meta name="description" content="Rivotal(리보탈)은 제한된 카드 자원, 중앙 카드 밴, 상대 패 추론을 활용하는 무료 전략 카드게임입니다. 실시간 랭크 대전과 AI 대전, 최강의 조커 챌린지에 도전하세요.">
+  <link rel="canonical" href="https://rivotal.onrender.com/">
+  <meta name="robots" content="index, follow">
+  <meta name="application-name" content="Rivotal">
+  <meta name="apple-mobile-web-app-title" content="Rivotal">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#0f0d1e">
+  <meta name="format-detection" content="telephone=no">
+  <!-- Open Graph / Twitter share preview -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Rivotal">
+  <meta property="og:locale" content="ko_KR">
+  <meta property="og:url" content="https://rivotal.onrender.com/">
+  <meta property="og:title" content="Rivotal — 전략과 심리전의 무료 카드게임">
+  <meta property="og:description" content="제한된 카드, 중앙 카드 밴, 상대 패 추론. 실시간 랭크 대전과 AI 대전, 최강의 조커 챌린지에 도전하세요.">
+  <meta property="og:image" content="https://rivotal.onrender.com/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="RIVOTAL — Strategy Card Game">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Rivotal — 전략과 심리전의 무료 카드게임">
+  <meta name="twitter:description" content="제한된 카드, 중앙 카드 밴, 상대 패 추론. 실시간 랭크 대전과 AI 대전, 최강의 조커 챌린지에 도전하세요.">
+  <meta name="twitter:image" content="https://rivotal.onrender.com/og-image.png">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/css/style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "VideoGame",
+    "name": "Rivotal",
+    "alternateName": "리보탈",
+    "url": "https://rivotal.onrender.com/",
+    "image": "https://rivotal.onrender.com/og-image.png",
+    "description": "제한된 카드 자원, 중앙 카드 밴, 상대 패 추론을 활용하는 무료 2인 전략 카드게임. 실시간 랭크 대전, AI 대전, 조커 챌린지.",
+    "genre": ["Card game", "Strategy"],
+    "inLanguage": "ko",
+    "playMode": ["MultiPlayer", "SinglePlayer"],
+    "gamePlatform": "Web browser",
+    "applicationCategory": "Game",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "KRW" }
+  }
+  </script>
 </head>
 <body>
   <div id="conn" class="conn hidden">연결이 끊어졌습니다. 재연결 중…</div>
-  <div id="app"></div>
+  <div id="app">
+    <noscript><p style="text-align:center;padding:40px 16px">Rivotal은 브라우저에서 바로 즐기는 게임입니다. JavaScript를 켜 주세요.</p></noscript>
+  </div>
   <div id="toast" class="toast hidden"></div>
   <div id="modal" class="modal hidden"></div>
   <div id="fx" class="fx-layer" aria-hidden="true"></div>
+
+  <!-- Game introduction (plain HTML: readable without running the game, e.g. by search engines) -->
+  <section class="seo-intro" id="about">
+    <h1>Rivotal(리보탈) — 전략과 심리전의 무료 카드게임</h1>
+    <p>Rivotal은 제한된 카드 자원, 중앙 카드 밴, 상대 패 추론을 활용하는 무료 2인 전략 카드게임입니다. 설치나 가입 없이 브라우저에서 바로 플레이할 수 있습니다.</p>
+    <h2>게임 방법</h2>
+    <ul>
+      <li>두 플레이어는 일반 카드 12장과 특수 카드(조커·미러)를 받아 최대 7라운드를 겨룹니다.</li>
+      <li>매 라운드 공개되는 중앙 카드 4장 중 1장을 상대가 쓰지 못하도록 밴하고, 개인 카드 2장을 비공개로 제출합니다.</li>
+      <li>밴되지 않은 중앙 카드 3장과 제출한 2장으로 포커 족보를 만들어 높은 쪽이 라운드를 가져갑니다.</li>
+      <li>한 번 낸 카드는 다시 쓸 수 없어, 언제 강한 카드를 쓰고 언제 아낄지가 승부를 가릅니다.</li>
+    </ul>
+    <h2>플레이 모드</h2>
+    <ul>
+      <li><b>빠른 대전</b> — 로그인 없이 바로 상대를 찾아 대결합니다.</li>
+      <li><b>랭크 대전</b> — Google 로그인 후 MMR과 월간 시즌 순위(브론즈~다이아몬드, 시즌 상위 조커 티어)를 겨룹니다.</li>
+      <li><b>AI 대전</b> — 쉬움부터 마스터까지 난이도를 골라 연습합니다.</li>
+      <li><b>조커 챌린지</b> — 최강의 AI 「조커」를 격파하고 명예의 전당에 이름을 남기세요.</li>
+      <li><b>친구 대전</b> — 방 코드나 초대 링크로 친구와 함께 플레이합니다.</li>
+    </ul>
+  </section>
 
   <script src="/socket.io/socket.io.js"></script>
   <script src="/shared/constants.js"></script>

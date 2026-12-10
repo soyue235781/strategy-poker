@@ -12,23 +12,60 @@ const { cleanNickname, normalizeRoomCode } = require('../utils/validate');
 const Matchmaker = require('../game/Matchmaker');
 const bot = require('../ai/bot');
 const { oracleFor } = require('../ai/oracle');
-const { RANKED, tierFor, seasonKey, seasonEnd } = require('../../shared/ranked');
+const { RANKED, tierFor, displayTier, seasonKey, seasonEnd } = require('../../shared/ranked');
 const crypto = require('crypto');
 const { CHALLENGE } = require('../../shared/challenge');
 const { AI_VERSION } = require('../ai/engine/config');
 const { guestHashOf } = require('../accounts/guest');
-const { summarizeStats } = require('../accounts/challengeStore');
+const { summarizeStats, SERVICE } = require('../accounts/challengeStore');
+const { loadMatchConfig, pickQuickDifficulty, rankedAiFor } = require('../game/matchConfig');
 
 const MATCH_MODES = ['quick', 'ranked'];
 const AI_LEVELS = bot.AI_LEVELS; // easy normal hard master joker
 
-function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORFEIT_GRACE_MS, botDelay = [900, 2100], aiPool, aiJokerPeek = 100 }) {
+function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORFEIT_GRACE_MS, botDelay = [900, 2100], aiPool, aiJokerPeek = 100, matchConfig = loadMatchConfig(), matchTickMs = 1000 }) {
   const matchmaker = new Matchmaker();
+  const cfg = matchConfig;
+  const jokerSize = cfg.ranked.jokerTierSize;
 
   function broadcast(room) {
+    room.syncTurn(); // the deadline of a new phase is set before anyone sees the phase
     for (const p of room.players) {
       if (p.connected && p.socketId) io.to(p.socketId).emit('room:state', room.viewFor(p.pid));
     }
+  }
+
+  /** After anything changed in a room: tell the players, record a finished game, let the AI and the turn timer react. */
+  function afterChange(room) {
+    if (manager.get(room.code) !== room) return;
+    broadcast(room);
+    recordIfOver(room);
+    scheduleBot(room);
+    armTurn(room);
+  }
+
+  // ---------- turn timer (quick / ranked) ----------
+  function armTurn(room) {
+    clearTimeout(room.turnTimer); room.turnTimer = null;
+    if (manager.get(room.code) !== room) return;
+    const deadline = room.syncTurn();
+    if (deadline == null) return;
+    const g = room.game; const key = room.turnKey;
+    room.turnTimer = setTimeout(() => {
+      room.turnTimer = null;
+      if (manager.get(room.code) !== room || room.game !== g || room.turnKey !== key) return;
+      try { room.expireTurn(); } catch (err) {
+        if (!(err instanceof GameError)) { console.error('[turn]', err); voidMatch(room, 'server_error'); }
+      }
+      afterChange(room);
+    }, Math.max(0, deadline - Date.now()) + 30);
+    room.turnTimer.unref?.();
+  }
+
+  /** Server / AI fault in a matched game: end it without a result (nothing is recorded). */
+  function voidMatch(room, reason) {
+    if (!room.isMatched || !room.game) return;
+    if (room.game.voidGame(reason)) console.error(`[match] ${room.code} game voided: ${reason}`);
   }
 
   function bind(socket, room, player) {
@@ -41,6 +78,7 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
     player.socketId = socket.id;
     player.connected = true;
     if (socket.data.userId && !player.userId) player.userId = socket.data.userId;
+    if (!player.identity) player.identity = identityOf(socket); // account or anonymous browser
     socket.data.code = room.code;
     socket.data.pid = player.pid;
     socket.join(room.code);
@@ -49,8 +87,18 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
   // ---------- accounts / ranked ----------
   async function profileOf(userId) {
     const season = seasonKey();
-    const [stats, ranked, rank] = await Promise.all([store.stats(userId), store.ranked(userId, season), store.rankOf(userId, season)]);
-    return { stats, ranked: { ...ranked, rank, seasonEnd: seasonEnd() } };
+    const [stats, vsAi, ranked, rank] = await Promise.all([store.stats(userId), store.vsAiStats(userId), store.ranked(userId, season), store.rankOf(userId, season)]);
+    const prevTier = ranked.prev && ranked.prev.placed
+      ? displayTier(ranked.prev.mmr, await store.rankOf(userId, ranked.prev.season), jokerSize).key : null;
+    return {
+      stats: { ...stats, vsAi },
+      ranked: { ...ranked, rank, seasonEnd: seasonEnd(), tier: ranked.placed ? displayTier(ranked.mmr, rank, jokerSize).key : null, jokerTierSize: jokerSize, prevTier },
+    };
+  }
+  /** Displayed tier of an account right now (Joker = current season rank 1..N). */
+  async function currentTier(userId, season) {
+    const [row, rank] = await Promise.all([store.ranked(userId, season), store.rankOf(userId, season)]);
+    return { tier: row.placed ? displayTier(row.mmr, rank, jokerSize).key : null, rank, mmr: row.mmr, placed: row.placed };
   }
 
   function pushProfile(socketId, userId) {
@@ -122,25 +170,49 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
     ch.ready.then(() => (ch.counted ? store.challengeVoid(ch.id, reason) : null)).catch((err) => console.error('[db] challenge void', err.message));
   }
 
-  /** Save a finished game's result, exactly once per game. AI games are not recorded. */
+  /**
+   * Save a finished game's result, exactly once per game: in memory (g.recorded) and in the DB
+   * (unique game id, one transaction for stats + MMR). Practice AI / Joker Challenge games are not
+   * recorded as matches; voided games (server / AI fault) are never recorded.
+   */
   function recordIfOver(room) {
     const g = room.game;
     if (!g || !g.isOver() || g.recorded) return;
     g.recorded = true;
+    clearTimeout(room.turnTimer); room.turnTimer = null;
     if (room.challenge) finishChallenge(room);
-    if (room.mode === 'ai') return;
-    const userIds = room.players.map((p) => p.userId || null);
-    if (!userIds.some(Boolean)) return;
-    if (userIds[0] && userIds[0] === userIds[1]) return; // same account on both seats: not counted
-    const seats = room.players.map((p) => ({ player: p, userId: p.userId }));
-    const ranked = room.mode === 'ranked' && userIds[0] && userIds[1];
-    const job = store.recordGame({ userIds, scores: [...g.scores], winnerSeat: g.winner, mode: room.mode })
-      .then(() => (ranked ? store.recordRanked({ season: room.season, userIds, winnerSeat: g.winner }) : null))
-      .then((result) => {
-        if (result && manager.get(room.code) === room && room.game === g) { room.rankedResult = result; broadcast(room); }
-        seats.forEach((s) => { if (s.userId && s.player.socketId) pushProfile(s.player.socketId, s.userId); });
-      });
+    if (room.mode === 'ai' || g.voided) return;
+    const seats = room.players.map((p) => ({
+      userId: p.isBot ? null : p.userId || null,
+      ai: p.isBot ? { difficulty: p.difficulty, style: p.style, version: AI_VERSION, mmr: p.virtualMmr ?? null } : null,
+      player: p,
+    }));
+    if (room.mode === 'custom' && !seats.some((s) => s.userId)) return; // anonymous friend games: nothing to keep
+    const human = seats.filter((s) => s.userId);
+    const job = store.recordMatch({
+      gameId: g.id, mode: room.mode, season: room.season, scores: [...g.scores], winnerSeat: g.winner,
+      seats: seats.map(({ userId, ai }) => ({ userId, ai })), startedAt: g.startedAt, endedAt: Date.now(), rounds: g.history.length,
+      endReason: g.endReason || 'normal', forfeitSeat: g.forfeitBy === undefined ? null : g.forfeitBy,
+      timeouts: g.timeouts || null, timing: g.timing, source: SERVICE,
+    }).then(async (out) => {
+      if (out.duplicate || !out.ranked) return;
+      // Tier after the game (the Joker tier depends on the new season rank).
+      const result = await Promise.all(out.ranked.map(async (r, seat) => {
+        if (!r) return null;
+        const now = await currentTier(seats[seat].userId, room.season);
+        return { ...r, tierBefore: (room.startTier && room.startTier[seat]) || null, tierAfter: now.tier, rank: now.rank, vsAi: !!seats[1 - seat].ai };
+      }));
+      if (manager.get(room.code) === room && room.game === g) { room.rankedResult = result; broadcast(room); }
+    }).then(() => { human.forEach((s) => { if (s.player.socketId) pushProfile(s.player.socketId, s.userId); }); });
     job.catch((err) => console.error('[db] record', err.message));
+  }
+
+  // ---------- matchmaking statistics ----------
+  function logQueue(entry, outcome, extra = {}) {
+    store.logMatchmaking({
+      mode: entry.mode, userId: entry.userId, mmr: entry.mmr, placement: entry.mode === 'ranked' ? !entry.placed : null,
+      outcome, waitMs: Date.now() - entry.since, source: SERVICE, ...extra,
+    }).catch((err) => console.error('[db] match log', err.message));
   }
 
   function rememberNickname(socket, nickname) {
@@ -184,11 +256,12 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
       try {
         if (out.action === 'ban') room.ban(b.pid, out.cardId); else room.submit(b.pid, out.cardIds);
       } catch (err) {
-        if (!(err instanceof GameError)) { console.error('[bot]', err); voidChallenge(room, 'server_error'); }
+        if (!(err instanceof GameError)) { console.error('[bot]', err); voidChallenge(room, 'server_error'); voidMatch(room, 'ai_error'); }
       }
-      recordIfOver(room);
-      broadcast(room);
-      scheduleBot(room);
+      afterChange(room);
+    }).catch((err) => { // never leave a game hanging on an AI failure; the turn timer also covers it
+      room.botBusy = false; console.error('[bot] decide', err);
+      if (!gone()) armTurn(room);
     });
   }
 
@@ -216,51 +289,107 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
       if (manager.get(room.code) !== room || room.game !== g) return;
       if (isDecision) { action(); return; } // thinkAndAct applies, broadcasts and reschedules itself
       try { action(); } catch (err) { if (!(err instanceof GameError)) console.error('[bot]', err); }
-      broadcast(room);
-      scheduleBot(room);
+      afterChange(room);
     }, delay);
   }
 
-  // ---------- ranked forfeit ----------
-  function forfeit(room, player) {
+  // ---------- forfeit ----------
+  function forfeit(room, player, reason = 'leave') {
     const g = room.game;
-    if (!g || g.isOver()) return;
-    g.forfeit(room.seatOf(player.pid));
-    broadcast(room);
-    recordIfOver(room);
+    if (!g || g.isOver()) return; // already over (e.g. timeout forfeit first): never twice
+    g.forfeit(room.seatOf(player.pid), reason);
+    afterChange(room);
   }
   function armForfeit(room, player) {
     // ranked games and Joker Challenges: not back within the grace period → loss
     if (!(room.mode === 'ranked' || liveChallenge(room)) || !room.game || room.game.isOver()) return;
     clearTimeout(player.forfeitTimer);
     player.forfeitTimer = setTimeout(() => {
-      if (manager.get(room.code) === room && !player.connected) forfeit(room, player);
+      if (manager.get(room.code) === room && !player.connected) forfeit(room, player, 'disconnect');
     }, forfeitGraceMs);
   }
 
   // ---------- matchmaking ----------
-  function runMatches() {
-    for (;;) {
-      const pair = matchmaker.takePair((id) => {
-        const s = io.sockets.sockets.get(id);
-        return !!(s && s.connected && s.data.queued && !s.data.code);
+  /**
+   * Is this account / anonymous browser in a running quick or ranked game (any tab)? A finished
+   * game, or a seat the player left, does not count.
+   */
+  function identityBusy(identity) {
+    if (!identity) return false;
+    for (const room of manager.rooms.values()) {
+      if (!room.isMatched || !room.game || room.game.isOver()) continue;
+      if (room.players.some((p) => !p.isBot && !p.left && p.identity === identity)) return true;
+    }
+    return false;
+  }
+  const queuedSocket = (id) => {
+    const s = io.sockets.sockets.get(id);
+    return !!(s && s.connected && s.data.queued && !s.data.code);
+  };
+
+  /** Ranked entries queued in an older season get their MMR / AI band again before they can match. */
+  function refreshSeason(entry) {
+    if (entry.mode !== 'ranked' || entry.hold || entry.season === seasonKey()) return;
+    entry.hold = true;
+    const season = seasonKey();
+    store.ranked(entry.userId, season).then((row) => {
+      Object.assign(entry, { season, mmr: row.mmr, placed: row.placed, ai: rankedAiFor(cfg, row.mmr, row.placed), hold: false });
+    }).catch((err) => { console.error('[db] season refresh', err.message); entry.hold = false; entry.season = season; });
+  }
+
+  function startMatchedRoom(room) {
+    room.players.forEach((p) => room.setReady(p.pid, true));
+    room.startGame(room.players[0].pid);
+    // Ranked: tier shown for each human at the start (the Joker tier needs the season rank).
+    if (room.mode === 'ranked') {
+      room.startTier = [null, null];
+      room.players.forEach((p, seat) => {
+        if (p.isBot || !p.userId) return;
+        currentTier(p.userId, room.season).then((t) => {
+          room.startTier[seat] = t.tier; p.tier = t.tier || 'UNRANKED';
+          if (manager.get(room.code) === room) broadcast(room);
+        }).catch((err) => console.error('[db] start tier', err.message));
       });
-      if (!pair) return;
+    }
+  }
+
+  function runMatches() {
+    for (const e of matchmaker.queue) refreshSeason(e);
+    // 1) real players first
+    for (;;) {
+      const pair = matchmaker.takePair(queuedSocket);
+      if (!pair) break;
       const mode = pair[0].mode;
-      const room = manager.create({ mode, season: mode === 'ranked' ? seasonKey() : null });
+      const room = manager.create({ mode, season: mode === 'ranked' ? pair[0].season : null, turn: cfg.turn });
       const sockets = pair.map((e) => io.sockets.sockets.get(e.socketId));
       pair.forEach((e, i) => {
         const player = room.addPlayer(e.nickname);
         sockets[i].data.queued = false;
         bind(sockets[i], room, player);
       });
-      room.players.forEach((p) => room.setReady(p.pid, true));
-      room.startGame(room.players[0].pid);
-      sockets.forEach((s, i) => s.emit('match:found', { code: room.code, token: room.players[i].token, mode }));
-      broadcast(room);
+      startMatchedRoom(room);
+      sockets.forEach((s, i) => s.emit('match:found', { code: room.code, token: room.players[i].token, mode, vsAi: false }));
+      pair.forEach((e) => logQueue(e, 'human', { gameId: room.game.id }));
+      afterChange(room);
+    }
+    // 2) AI for whoever waited long enough. This runs right after step 1 in the same synchronous
+    //    step: there is no compatible real player for them at this moment, and the entries leave
+    //    the queue before anything else can run (no double match with a cancel or another player).
+    for (const e of matchmaker.takeAiDue(queuedSocket)) {
+      const s = io.sockets.sockets.get(e.socketId);
+      const difficulty = e.mode === 'quick' ? pickQuickDifficulty(cfg) : e.ai.difficulty;
+      const room = manager.create({ mode: e.mode, season: e.mode === 'ranked' ? e.season : null, turn: cfg.turn });
+      const player = room.addPlayer(e.nickname);
+      room.addBot(difficulty, e.mode === 'ranked' ? { virtualMmr: e.ai.mmr, tier: tierFor(e.ai.mmr).key } : {});
+      s.data.queued = false;
+      bind(s, room, player);
+      startMatchedRoom(room);
+      s.emit('match:found', { code: room.code, token: player.token, mode: e.mode, vsAi: true });
+      logQueue(e, 'ai', { gameId: room.game.id, aiDifficulty: difficulty });
+      afterChange(room);
     }
   }
-  const matchTicker = setInterval(runMatches, 2000); // ranked windows widen over time
+  const matchTicker = setInterval(runMatches, matchTickMs); // ranked windows widen / AI waits run out over time
   matchTicker.unref();
 
   io.on('connection', (socket) => {
@@ -268,7 +397,7 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
     let bucket = { t: Date.now(), n: 0 };
 
     const reply = (ack, payload) => { if (typeof ack === 'function') ack(payload); };
-    const on = (event, handler, { needRoom = true } = {}) => {
+    const on = (event, handler, { needRoom = true, quiet = false } = {}) => {
       socket.on(event, async (payload, ack) => {
         let ctx = {};
         try {
@@ -285,16 +414,26 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
           }
           const result = (await handler(payload, ctx)) || {};
           reply(ack, { ok: true, ...result });
-          if (ctx.room && manager.get(ctx.room.code)) { broadcast(ctx.room); recordIfOver(ctx.room); scheduleBot(ctx.room); }
+          if (ctx.room && !quiet) afterChange(ctx.room);
         } catch (err) {
           if (!(err instanceof GameError)) {
             console.error('[socket error]', event, err);
-            if (ctx.room) { voidChallenge(ctx.room, 'server_error'); broadcast(ctx.room); } // server fault: the attempt does not count
+            // server fault: a Joker attempt does not count, a matched game ends without a result
+            if (ctx.room) { voidChallenge(ctx.room, 'server_error'); voidMatch(ctx.room, 'server_error'); afterChange(ctx.room); }
           }
           reply(ack, { ok: false, error: err instanceof GameError ? err.code : 'SERVER_ERROR', message: err instanceof GameError ? err.message : 'Server error' });
         }
       });
     };
+
+    /** Leave the matchmaking queue (cancel / logout / disconnect), logged for statistics. */
+    function leaveQueue(outcome) {
+      const entry = matchmaker.get(socket.id);
+      matchmaker.remove(socket.id);
+      socket.data.queued = false;
+      if (entry) logQueue(entry, outcome);
+      return !!entry;
+    }
 
     const requireFree = () => {
       if (socket.data.code) throw new GameError('ALREADY_IN_ROOM', 'Leave your current room first');
@@ -350,7 +489,7 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
     }, { needRoom: false });
 
     on('auth:logout', async (p) => {
-      if (socket.data.queued) { matchmaker.remove(socket.id); socket.data.queued = false; }
+      if (socket.data.queued) { leaveQueue('cancel'); }
       await store.deleteSession(p.accountToken);
       socket.data.userId = null;
       // The browser now asks for a fresh guest cookie (POST /api/guest/rotate) and reconnects;
@@ -382,12 +521,13 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
     /** Season leaderboard. Only nicknames and ranked numbers — never account ids. */
     on('rank:board', async () => {
       const season = seasonKey();
-      const rows = await store.leaderboard(season, 50);
+      // Same order as rankOf: MMR, then games, then the fixed account id (so the Joker top N is never more than N).
+      const rows = await store.leaderboard(season, cfg.ranked.boardSize);
       const top = rows.map((r, i) => ({
-        rank: i + 1, nickname: r.nickname || '이름 없음', mmr: r.mmr, tier: tierFor(r.mmr).key,
+        rank: i + 1, nickname: r.nickname || '이름 없음', mmr: r.mmr, tier: displayTier(r.mmr, i + 1, jokerSize).key,
         wins: r.wins, losses: r.losses, draws: r.draws, isMe: !!socket.data.userId && r.userId === socket.data.userId,
       }));
-      return { season, seasonEnd: seasonEnd(), top };
+      return { season, seasonEnd: seasonEnd(), top, jokerTierSize: jokerSize, boardSize: cfg.ranked.boardSize };
     }, { needRoom: false });
 
     // ----- rooms -----
@@ -421,8 +561,7 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
       if (!room || !player || player.left) throw new GameError('SESSION_INVALID', 'Session expired');
       bind(socket, room, player);
       room.touch();
-      broadcast(room);
-      scheduleBot(room);
+      afterChange(room); // same deadline as before: a refresh never resets the turn timer
       return { code: room.code, token: player.token };
     }, { needRoom: false });
 
@@ -432,13 +571,27 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
       const mode = p.mode === undefined ? 'quick' : p.mode;
       if (!MATCH_MODES.includes(mode)) throw new GameError('BAD_INPUT', 'Unknown mode');
       const nickname = nicknameFrom(p);
+      if (mode === 'ranked' && !socket.data.userId) throw new GameError('LOGIN_REQUIRED', 'Ranked needs a Google login');
+      // One queue OR one running matched game per account / anonymous browser, across tabs and modes.
+      const busy = () => {
+        const identity = identityOf(socket);
+        if (matchmaker.hasIdentity(identity) || (socket.data.userId && (matchmaker.hasUser('ranked', socket.data.userId) || matchmaker.hasUser('quick', socket.data.userId)))) {
+          throw new GameError('ALREADY_QUEUED', 'Already searching in another tab');
+        }
+        if (identityBusy(identity)) throw new GameError('ALREADY_IN_GAME', 'A game is already running in another tab');
+        return identity;
+      };
+      busy();
       const entry = { socketId: socket.id, nickname, mode, userId: socket.data.userId || null };
-      if (mode === 'ranked') {
-        if (!socket.data.userId) throw new GameError('LOGIN_REQUIRED', 'Ranked needs a Google login');
-        if (matchmaker.hasUser('ranked', socket.data.userId)) throw new GameError('ALREADY_QUEUED', 'Already searching in another tab');
-        entry.mmr = (await store.ranked(socket.data.userId, seasonKey())).mmr;
-        if (socket.data.queued || socket.data.code) throw new GameError('IN_QUEUE', 'Already busy'); // changed while awaiting
+      if (mode === 'quick') {
+        entry.ai = cfg.quickAi.enabled ? { waitMs: cfg.quickAi.waitMs } : null;
+      } else {
+        entry.season = seasonKey();
+        const row = await store.ranked(socket.data.userId, entry.season);
+        Object.assign(entry, { mmr: row.mmr, placed: row.placed, ai: rankedAiFor(cfg, row.mmr, row.placed) });
+        requireFree(); // changed while awaiting (another click / a match)
       }
+      entry.identity = busy(); // checked again after the await (another tab may have joined meanwhile)
       matchmaker.enqueue(entry);
       socket.data.queued = true;
       rememberNickname(socket, nickname);
@@ -446,12 +599,7 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
       return { queued: true, mode };
     }, { needRoom: false });
 
-    on('match:cancel', () => {
-      matchmaker.remove(socket.id);
-      const wasQueued = !!socket.data.queued;
-      socket.data.queued = false;
-      return { cancelled: wasQueued };
-    }, { needRoom: false });
+    on('match:cancel', () => ({ cancelled: leaveQueue('cancel') }), { needRoom: false });
 
     // ----- vs AI -----
     on('ai:start', (p) => {
@@ -484,8 +632,7 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
       }
       room.players.forEach((x) => room.setReady(x.pid, true));
       room.startGame(player.pid);
-      broadcast(room);
-      scheduleBot(room);
+      afterChange(room);
       return { code: room.code, token: player.token };
     }, { needRoom: false });
 
@@ -494,6 +641,8 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
     on('room:start', (p, { room, player }) => room.startGame(player.pid));
     on('game:ban', (p, { room, player }) => room.ban(player.pid, p.cardId));
     on('game:submit', (p, { room, player }) => room.submit(player.pid, p.cardIds));
+    // Unconfirmed pick (ban card / up to 2 hand cards), only used if this player's time runs out.
+    on('game:tentative', (p, { room, player }) => room.tentative(player.pid, { ban: p.ban, cardIds: p.cardIds }), { quiet: true });
     on('game:next', (p, { room, player }) => room.nextRound(player.pid));
     on('game:rematch', (p, { room, player }) => room.rematch(player.pid));
 
@@ -508,7 +657,7 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
         return;
       }
       // Matched / AI rooms are single-use: leaving a running matched game or Joker Challenge forfeits it.
-      if (room.isMatched || liveChallenge(room)) forfeit(room, player);
+      if (room.isMatched || liveChallenge(room)) forfeit(room, player, 'leave');
       player.left = true;
       player.connected = false;
       player.socketId = null;
@@ -517,7 +666,7 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
     });
 
     socket.on('disconnect', () => {
-      matchmaker.remove(socket.id);
+      if (matchmaker.has(socket.id)) leaveQueue('disconnect');
       const room = manager.get(socket.data.code);
       const player = room && room.playerByPid(socket.data.pid);
       if (room && player && player.socketId === socket.id) {
@@ -533,7 +682,7 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
   return {
     matchmaker,
     stop: () => { clearInterval(matchTicker); clearInterval(sweepLimits); },
-    hooks: { recordIfOver, broadcast }, // used by automated tests to end a game on the server side
+    hooks: { recordIfOver, broadcast, afterChange, runMatches }, // used by automated tests to drive the server side
   };
 }
 

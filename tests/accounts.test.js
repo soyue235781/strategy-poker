@@ -96,7 +96,7 @@ test('google login: bad credential rejected, good one gives a resumable session'
   assert.equal((await a.emit('account:profile', {})).error, 'NOT_LOGGED_IN');
   const r = await a.emit('auth:google', { credential: 'ok:alice' });
   assert.equal(r.ok, true);
-  assert.deepEqual(r.profile.stats, { games: 0, wins: 0, losses: 0, draws: 0 });
+  assert.deepEqual(r.profile.stats, { games: 0, wins: 0, losses: 0, draws: 0, vsAi: { games: 0, wins: 0, losses: 0, draws: 0 } });
 
   const b = await mk();
   assert.equal((await b.emit('auth:resume', { accountToken: 'f'.repeat(64) })).error, 'AUTH_EXPIRED');
@@ -157,16 +157,16 @@ test('stats: a finished game is recorded once for logged-in players only', async
   assert.equal(srv.store.games.length, 2);
 });
 
-test('stats: same account in both seats is not counted', async () => {
-  const before = srv.store.games.length;
-  const a = await mk(); const b = await mk();
+test('one account cannot queue twice (two tabs) or queue while its matched game runs', async () => {
+  const a = await mk(); const b = await mk(); const c = await mk();
   await a.emit('auth:google', { credential: 'ok:twin' });
   await b.emit('auth:google', { credential: 'ok:twin' });
-  await a.emit('match:join', { nickname: 'T1' });
-  await b.emit('match:join', { nickname: 'T2' });
+  assert.equal((await a.emit('match:join', { nickname: 'T1' })).ok, true);
+  assert.equal((await b.emit('match:join', { nickname: 'T2' })).error, 'ALREADY_QUEUED');
+  assert.equal((await b.emit('match:join', { nickname: 'T2', mode: 'ranked' })).error, 'ALREADY_QUEUED', 'not in another mode either');
+  assert.equal((await a.emit('match:join', { nickname: 'T1' })).error, 'IN_QUEUE', 'repeated click');
+  assert.equal((await c.emit('match:join', { nickname: 'Other' })).ok, true);
   await a.until((x) => x.view && x.view.game);
-  await b.until((x) => x.view && x.view.game);
-  await playOut(a, b);
-  await new Promise((r) => setTimeout(r, 100));
-  assert.equal(srv.store.games.length, before);
+  assert.equal((await b.emit('match:join', { nickname: 'T2' })).error, 'ALREADY_IN_GAME');
+  assert.equal((await a.emit('match:join', { nickname: 'T1' })).error, 'ALREADY_IN_ROOM');
 });

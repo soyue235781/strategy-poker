@@ -1,8 +1,8 @@
-/* Strategy Poker client. UI + network only; all authoritative logic lives on the server. */
+/* Rivotal client. UI + network only; all authoritative logic lives on the server. */
 (function () {
   'use strict';
   const { constants: C, cards: K, pokerEvaluator: E, ranked: RK } = window.SP;
-  const GAME_NAME = 'STRATEGY POKER'; // working title — change here
+  const GAME_NAME = 'RIVOTAL';
   const $app = document.getElementById('app');
 
   // ---------- helpers ----------
@@ -41,7 +41,7 @@
     RATE_LIMIT: '요청이 너무 많습니다. 잠시 후 다시 시도하세요.', ALREADY_IN_ROOM: '이미 방에 입장해 있습니다.',
     CHALLENGE_ACTIVE: '진행 중인 조커 챌린지가 있습니다. 다른 창을 확인하세요.', CHALLENGE_LIMIT: '짧은 시간에 너무 많이 도전했습니다. 잠시 후 다시 시도하세요.',
     IN_QUEUE: '매칭 대기를 먼저 취소하세요.', LOGIN_REQUIRED: '랭크 게임은 Google 로그인 후 이용할 수 있습니다.',
-    ALREADY_QUEUED: '다른 창에서 이미 랭크 매칭 중입니다.', NO_REMATCH: '랭크 게임은 재대결이 없습니다.', OPPONENT_LEFT: '상대방이 나갔습니다.', AUTH_FAILED: 'Google 로그인에 실패했습니다.', AUTH_EXPIRED: '로그인이 만료되었습니다. 다시 로그인하세요.',
+    ALREADY_QUEUED: '이미 다른 창에서 매칭을 찾는 중입니다.', ALREADY_IN_GAME: '다른 창에서 진행 중인 대전이 있습니다. 그 대전을 마친 뒤 다시 시도하세요.', NO_REMATCH: '랭크 게임은 재대결이 없습니다.', OPPONENT_LEFT: '상대방이 나갔습니다.', AUTH_FAILED: 'Google 로그인에 실패했습니다.', AUTH_EXPIRED: '로그인이 만료되었습니다. 다시 로그인하세요.',
   };
   const errText = (r) => ERR[r && r.error] || (r && r.message) || '오류가 발생했습니다.';
   const handName = (e) => e.nameKo;
@@ -145,7 +145,9 @@
   let account = null; // {nickname, stats} once the server accepted our login
   let accountToken = store.get('localStorage', 'sp_account');
   let gisReady = false;
-  let matching = null; // {since} while waiting in the quick-match queue
+  let matching = null; // {since, mode} while waiting in a matchmaking queue
+  let joining = false;
+  const fmtClock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
   function setAccountToken(t) { accountToken = t; if (t) store.set('localStorage', 'sp_account', t); else store.del('localStorage', 'sp_account'); }
   function signedIn(profile) {
@@ -206,7 +208,7 @@
     else if (explicit) toast('로그인했습니다.');
   }
   const statLine = (s) => `${s.games}전 ${s.wins}승 ${s.losses}패 ${s.draws}무` + (s.games ? ` · 승률 ${Math.round((s.wins / s.games) * 100)}%` : '');
-  const tierOf = (key) => RK.TIERS.find((t) => t.key === key) || RK.TIERS[0];
+  const tierOf = (key) => RK.tierByKey(key);
   function tierBadge(tier, small) {
     return h('span', { class: 'tier-badge' + (small ? ' small' : ''), style: `--tc:${tier.color}`, text: tier.nameKo });
   }
@@ -218,14 +220,14 @@
   /** Current-season ranked card: tier (or placement progress), MMR, record, rank. */
   function rankedBox(r) {
     const P = RK.RANKED.PLACEMENT_GAMES;
-    const tier = RK.tierFor(r.mmr);
+    const tier = RK.tierByKey(r.tier || RK.tierFor(r.mmr).key);
     return h('div', { class: 'rank-box' },
       h('div', { class: 'rank-head' }, h('span', { text: `${r.season} 시즌` }), h('span', { class: 'note', text: daysLeft(r.seasonEnd) })),
       r.placed
         ? h('div', { class: 'rank-main' }, tierBadge(tier), h('span', { class: 'mmr', text: `${r.mmr} MMR` }), r.rank && h('span', { class: 'note', text: `#${r.rank}` }))
         : h('div', { class: 'rank-main' }, h('span', { class: 'tier-badge unranked', text: '배치 중' }), h('span', { class: 'note', text: `배치 ${r.games}/${P}` })),
       h('div', { class: 'note', text: `랭크 ${r.wins}승 ${r.losses}패 ${r.draws}무` }),
-      r.prev && r.prev.placed && h('div', { class: 'note' }, `지난 시즌(${r.prev.season}) `, tierBadge(RK.tierFor(r.prev.mmr), true)));
+      r.prev && r.prev.placed && h('div', { class: 'note' }, `지난 시즌(${r.prev.season}) `, tierBadge(tierOf(r.prevTier || RK.tierFor(r.prev.mmr).key), true)));
   }
   async function showLeaderboard() {
     const r = await call('rank:board');
@@ -238,10 +240,13 @@
           h('td', { text: x.mmr }), h('td', { text: `${x.wins}승 ${x.losses}패 ${x.draws}무` }))))
       : h('p', { class: 'note', text: `아직 배치 ${RK.RANKED.PLACEMENT_GAMES}판을 마친 플레이어가 없습니다.` });
     openModal(`랭킹 · ${r.season} 시즌`, h('div', null,
-      h('p', { class: 'note', text: `시즌 종료까지 ${daysLeft(r.seasonEnd)} · 상위 50명 · 배치 ${RK.RANKED.PLACEMENT_GAMES}판 완료자만 표시` }),
+      h('p', { class: 'note', text: `시즌 종료까지 ${daysLeft(r.seasonEnd)} · 상위 ${r.boardSize || 50}명 · 배치 ${RK.RANKED.PLACEMENT_GAMES}판 완료자만 표시` }),
       body,
       h('h3', { text: '티어 구간' }),
-      h('div', { class: 'tier-legend' }, RK.TIERS.map((t, i) => h('div', null, tierBadge(t, true), h('span', { class: 'note', text: i === 0 ? ` ~ ${RK.TIERS[1].min - 1}` : ` ${t.min}+` }))))));
+      h('div', { class: 'tier-legend' },
+        h('div', null, tierBadge(RK.JOKER_TIER, true), h('span', { class: 'note', text: ` 시즌 순위 1~${r.jokerTierSize}위 (MMR 무관)` })),
+        RK.TIERS.slice().reverse().map((t) => h('div', null, tierBadge(t, true), h('span', { class: 'note', text: t.min === -Infinity ? ` ~ ${RK.TIERS[1].min - 1}` : ` ${t.min}+` })))),
+      h('p', { class: 'note', text: `조커 티어는 배치 ${RK.RANKED.PLACEMENT_GAMES}판을 마친 플레이어 중 현재 시즌 상위 ${r.jokerTierSize}명입니다. 순위가 밀려나면 MMR에 맞는 티어로 돌아갑니다.` })));
   }
   function chooseAi(nickname, setErr) {
     const start = async (difficulty) => {
@@ -269,6 +274,7 @@
         h('div', { class: 'acc-title', text: 'GOOGLE 로그인됨' }),
         account.ranked && rankedBox(account.ranked),
         h('div', { class: 'acc-stats', text: '전체 ' + statLine(account.stats) }),
+        account.stats.vsAi && account.stats.vsAi.games > 0 && h('div', { class: 'note', text: `그중 AI 상대 ${statLine(account.stats.vsAi)}` }),
         !config.statsPersistent && h('div', { class: 'note', text: '※ 서버에 DB가 연결되지 않아 재시작 시 전적이 초기화됩니다.' }),
         h('div', { class: 'row' }, h('button', { class: 'small ghost', text: '순위표', onclick: showLeaderboard }), h('button', { class: 'small ghost', text: '로그아웃', onclick: logout })));
     }
@@ -404,7 +410,7 @@
   }
   setInterval(() => {
     const el = document.getElementById('match-time');
-    if (el && matching) el.textContent = `${Math.floor((Date.now() - matching.since) / 1000)}초`;
+    if (el && matching) el.textContent = fmtClock(Date.now() - matching.since);
   }, 500);
 
   const call = (ev, payload) => new Promise((res) => socket.emit(ev, payload || {}, res));
@@ -441,9 +447,13 @@
         li('조커: 가장 높은 족보를 만드는 일반 카드(52종 중 하나)로 자동 변환됩니다.'),
         li('미러: 함께 제출한 나머지 개인 카드 1장의 숫자·문양을 복제합니다. 조커와 함께 내면 조커의 변환 결과를 복제합니다.'),
         li('최대 7라운드. 점수 차이가 남은 라운드 수보다 커지면 즉시 종료됩니다. 최종 점수가 같으면 무승부입니다.'),
-        li('동일 족보는 숫자와 키커로 비교하며, 문양 우열은 없습니다. 모두 같으면 무승부입니다.')),
-      h('p', { class: 'note', text: '※ 서버가 재시작되면 진행 중인 게임은 사라집니다.' })));
+        li('동일 족보는 숫자와 키커로 비교하며, 문양 우열은 없습니다. 모두 같으면 무승부입니다.'),
+        li(`시간 제한(빠른 대전·랭크 대전): 밴 ${tsec('banMs', 30)}초, 카드 제출 ${tsec('submitMs', 120)}초. 시간이 끝나면 고르던 카드가 확정되고, 고르지 않은 부분은 자동으로 채워집니다. ${turnCfg().maxTimeouts || 3}회 연속 시간 초과는 기권패입니다. 친구 대전·AI 대전·조커 챌린지에는 시간 제한이 없습니다.`),
+        li(`랭크 티어: 브론즈(~899) · 실버(900+) · 골드(1100+) · 플래티넘(1300+) · 다이아몬드(1500+). 조커 티어는 MMR과 관계없이 현재 시즌 순위 상위 ${(config.match && config.match.jokerTierSize) || 5}명(배치 완료자)에게 주어집니다.`)),
+      h('p', { class: 'note', text: '※ 서버가 재시작되면 진행 중인 게임은 사라지고 결과는 기록되지 않습니다.' })));
   }
+  const turnCfg = () => (config.match && config.match.turn) || {};
+  const tsec = (k, d) => Math.round((turnCfg()[k] || d * 1000) / 1000);
   function handTable(activeCategory) {
     return h('ul', { class: 'rank-list' }, C.HAND_RANKS.map((r, i) =>
       h('li', { class: r.category === activeCategory ? 'active' : '' },
@@ -469,7 +479,9 @@
     }
     async function findMatch(mode) {
       setErr('');
-      const r = await call('match:join', { nickname: nick.value, mode });
+      if (joining) return; // repeated clicks while the request is on its way
+      joining = true;
+      const r = await call('match:join', { nickname: nick.value, mode }).finally(() => { joining = false; });
       if (!r.ok) return setErr(errText(r));
       if (!view) { matching = { since: Date.now(), mode }; render(); }
     }
@@ -484,10 +496,11 @@
       const ranked = matching.mode === 'ranked';
       return h('div', { class: 'center-screen' }, h('div', { class: 'card-panel stack' }, logo,
         h('div', { class: 'searching' + (ranked ? ' ranked' : '') },
-          h('div', { class: 'search-mode', text: ranked ? 'RANKED' : 'QUICK MATCH' }),
-          h('div', { class: 'search-title', text: '상대를 찾는 중' }), h('div', { class: 'search-dots', text: '♠ ♥ ♦ ♣' }), h('div', { id: 'match-time', class: 'note', text: '0초' })),
-        h('div', { class: 'note', text: ranked ? '비슷한 MMR의 상대를 찾습니다. 오래 기다릴수록 범위가 넓어집니다.' : '다른 플레이어가 빠른 대전을 누르면 바로 게임이 시작됩니다.' }),
-        h('button', { text: '취소', onclick: cancelMatch }),
+          // mode, elapsed time, search status, cancel — nothing else (no AI hints / countdowns)
+          h('div', { class: 'search-mode', text: ranked ? 'RANKED · 랭크 대전' : 'QUICK MATCH · 빠른 대전' }),
+          h('div', { class: 'search-title', text: '상대 탐색 중' }), h('div', { class: 'search-dots', text: '♠ ♥ ♦ ♣' }),
+          h('div', { class: 'note' }, '경과 시간 ', h('b', { id: 'match-time', text: fmtClock(Date.now() - matching.since) }))),
+        h('button', { text: '매칭 취소', onclick: cancelMatch }),
         GameAudio.controls()));
     }
     return h('div', { class: 'center-screen' }, h('div', { class: 'card-panel stack' },
@@ -701,6 +714,8 @@
       modeLabel && h('span', { class: 'mode-tag ' + v.mode, text: modeLabel }),
       h('span', { class: 'dot ' + (opp.connected ? 'on' : 'off') }),
       h('span', { class: 'who', text: `${opp.nickname}` }),
+      opp.isBot && h('span', { class: 'chip ai-chip', title: 'AI 상대입니다', text: 'AI' }),
+      opp.tier && opp.tier !== 'UNRANKED' && tierBadge(tierOf(opp.tier), true),
       opp.left ? h('span', { class: 'chip gone', style: 'text-decoration:none', text: '상대가 나갔습니다' })
         : !opp.connected && h('span', { class: 'chip gone', style: 'text-decoration:none', text: v.mode === 'ranked' ? `접속 끊김 (${RK.RANKED.FORFEIT_GRACE_MS / 1000}초 안에 돌아오지 않으면 기권)` : '접속 끊김 (재접속 대기)' }),
       h('span', { class: 'stat' }, '승점 ', h('b', { text: g.scores.opponent })),
@@ -750,7 +765,7 @@
     const resultKey = anim.handKey + ':' + g.history.length;
     if (forfeited && anim.resultKey !== resultKey + ':ff') {
       anim.resultKey = resultKey + ':ff';
-      if (!anim.fresh) showResultFx(forfeited === 'me' ? 'loss' : 'win');
+      if (!anim.fresh) showResultFx(forfeited === 'me' ? 'loss' : forfeited === 'both' ? 'draw' : 'win');
     } else if (inResult && last && resultKey !== anim.resultKey) {
       anim.resultKey = resultKey;
       if (!anim.fresh) setTimeout(() => showResultFx(last.outcome), FX.RESULT_DELAY_MS);
@@ -766,7 +781,7 @@
     const myBanShown = ban.mine || banPick; // confirmed, or the tentative pick
     const commRow = h('div', { class: 'cards-row comm-row' + (canPickBan ? ' ban-picking' : '') }, g.community.map((c, i) => {
       const e = CardView.create(c, canPickBan ? {
-        onclick: () => { setBanPick(v, c.id); GameAudio.sfx.banPick(); render(); },
+        onclick: () => { setBanPick(v, c.id); sendTentative({ ban: c.id }); GameAudio.sfx.banPick(); render(); },
         title: '이 카드를 상대방이 쓰지 못하게 밴',
       } : {});
       dealAnim(e, anim.commStart, i * DEAL.COMM_STAGGER, DEAL.COMM_DUR);
@@ -780,8 +795,13 @@
       h('div', { class: 'deck-count', text: `덱 ${remaining}` }));
 
     let status;
-    if (forfeited) {
-      status = h('div', { class: 'banner ' + (forfeited === 'me' ? 'loss' : 'win'), text: forfeited === 'me' ? '기권패' : '상대 기권 · 승리!' });
+    if (g.result && g.result.void) {
+      status = h('div', { class: 'banner draw', text: '경기 무효' });
+    } else if (forfeited) {
+      const why = g.result.reason === 'timeout' ? '시간 초과 ' : '';
+      status = forfeited === 'both'
+        ? h('div', { class: 'banner draw', text: '양측 시간 초과 · 무승부' })
+        : h('div', { class: 'banner ' + (forfeited === 'me' ? 'loss' : 'win'), text: forfeited === 'me' ? why + '기권패' : `상대 ${why}기권 · 승리!` });
     } else if (inResult && last) {
       const label = { win: '승리!', loss: '패배', draw: '무승부' }[last.outcome];
       status = h('div', { class: 'banner ' + last.outcome + (animate ? ' pop' : ''), text: label });
@@ -800,7 +820,9 @@
     const board = h('div', { class: 'board' },
       h('div', { class: 'round-head' },
         h('div', { class: 'round', text: `ROUND ${g.round} / ${g.totalRounds}` }),
+        turnClock(v),
         h('div', { class: 'score', text: `${g.scores.me} : ${g.scores.opponent}` })),
+      v.turn && v.turn.streak.me > 0 && g.state !== 'GAME_OVER' && h('div', { class: 'note timeout-warn', text: `시간 초과 ${v.turn.streak.me}/${v.turn.max}회 연속 — ${v.turn.max}회 연속이면 기권패로 처리됩니다. 직접 선택하면 초기화됩니다.` }),
       h('div', { class: 'area' }, h('div', { class: 'label', text: `${opp.nickname}의 제출` }), oppRow, last && evalBlock(last.opponent.eval)),
       h('div', { class: 'area' }, h('div', { class: 'label', text: '공용 카드' }), h('div', { class: 'comm-line' }, deck, commRow)),
       h('div', { class: 'area' }, h('div', { class: 'label', text: '나의 제출' }), myRow, last && evalBlock(last.me.eval)),
@@ -857,8 +879,36 @@
     if (selected.includes(id)) selected = selected.filter((x) => x !== id);
     else if (selected.length < 2) selected = selected.concat(id);
     else return toast('최대 2장까지 선택할 수 있습니다.');
+    sendTentative({ cardIds: selected.slice() });
     render();
   }
+
+  // ---------- turn timer (quick / ranked) ----------
+  // The deadline lives on the server; the client only shows it. Unconfirmed picks are sent to the
+  // server (debounced) so that, if time runs out, the server can confirm them instead of a random choice.
+  let clockOffset = 0; // server clock − local clock, from each room:state
+  let tentTimer = null;
+  function sendTentative(sel) {
+    if (!view || !view.turn) return;
+    clearTimeout(tentTimer);
+    tentTimer = setTimeout(() => { call('game:tentative', sel); }, 250);
+  }
+  const turnLeft = (turn) => turn.deadline - (Date.now() + clockOffset);
+  function turnClock(v) {
+    const tn = v.turn;
+    if (!tn || !tn.deadline || !v.game || v.game.state === 'GAME_OVER') return null;
+    const label = { ban: '밴', submit: '제출', result: '다음 라운드' }[tn.phase] || '';
+    const left = turnLeft(tn);
+    return h('div', { class: 'turn-clock' + (tn.phase !== 'result' && left < 10000 ? ' warn' : '') + (tn.phase === 'result' ? ' soft' : ''), id: 'turn-clock', 'data-label': label },
+      `⏱ ${label} ${fmtClock(left + 999)}`);
+  }
+  setInterval(() => {
+    const el = document.getElementById('turn-clock');
+    if (!el || !view || !view.turn) return;
+    const left = turnLeft(view.turn);
+    el.textContent = `⏱ ${el.dataset.label} ${fmtClock(left + 999)}`;
+    if (view.turn.phase !== 'result') el.classList.toggle('warn', left < 10000);
+  }, 250);
 
   // ---------- final result ----------
   function finalModal(v) {
@@ -872,16 +922,21 @@
     let rankLine = null;
     if (v.mode === 'ranked') {
       if (v.ranked) {
-        const t0 = RK.tierFor(v.ranked.before); const t1 = RK.tierFor(v.ranked.after);
+        const t0 = tierOf(v.ranked.tierBefore || RK.tierFor(v.ranked.before).key); const t1 = tierOf(v.ranked.tierAfter || RK.tierFor(v.ranked.after).key);
+        const placing = !v.ranked.tierAfter; // still in placement games: no tier yet
         const sign = v.ranked.delta > 0 ? '+' : '';
         rankLine = h('div', { class: 'rank-result' },
           h('span', { class: 'delta ' + (v.ranked.delta > 0 ? 'up' : v.ranked.delta < 0 ? 'down' : ''), text: `${sign}${v.ranked.delta} MMR` }),
           h('span', { class: 'note', text: `${v.ranked.before} → ${v.ranked.after}` }),
-          tierBadge(t1, true),
-          t0.key !== t1.key && h('b', { text: RK.TIERS.indexOf(t1) > RK.TIERS.indexOf(t0) ? '승급!' : '강등' }));
+          placing ? h('span', { class: 'tier-badge unranked small', text: '배치 중' }) : tierBadge(t1, true),
+          !placing && v.ranked.tierBefore && t0.key !== t1.key && h('b', { text: RK.ALL_TIERS.indexOf(t1) > RK.ALL_TIERS.indexOf(t0) ? '승급!' : '강등' }),
+          v.ranked.vsAi && h('span', { class: 'note', text: '(AI 상대)' }));
       } else rankLine = h('div', { class: 'rank-result note', text: account ? 'MMR 반영 중…' : '' });
     }
-    const forfeitLine = res.forfeit && h('p', { class: 'note', style: 'text-align:center', text: res.forfeit === 'me' ? '기권패 처리되었습니다.' : '상대방 기권으로 승리했습니다.' });
+    const why = res.reason === 'timeout' ? '시간 초과 ' : res.reason === 'disconnect' ? '접속 종료 ' : '';
+    const forfeitLine = res.void
+      ? h('p', { class: 'note', style: 'text-align:center', text: '서버 오류로 이번 경기는 무효 처리되었습니다. 전적·MMR에 반영되지 않습니다.' })
+      : res.forfeit && h('p', { class: 'note', style: 'text-align:center', text: res.forfeit === 'both' ? '양측 모두 시간 초과로 무승부 처리되었습니다.' : res.forfeit === 'me' ? why + '기권패 처리되었습니다.' : `상대방 ${why}기권으로 승리했습니다.` });
     const challengeLine = v.challenge && challengeResultLine(v.challenge);
     const sp = g.specialsUsed.length
       ? h('ul', null, g.specialsUsed.map((s) => {
@@ -953,6 +1008,7 @@
     else if (!view.game) { screen = renderLobby(view); }
     else { screen = renderGame(view); }
     $app.replaceChildren(screen);
+    document.body.classList.toggle('in-game', !!(view && view.game)); // the intro text is for the home screen only
     mountGoogleButton();
     positionDeals();
     GameAudio.setTrack(view && view.game ? 'game' : 'title');
@@ -979,12 +1035,16 @@
       }
     });
     socket.on('disconnect', () => conn.classList.remove('hidden'));
-    socket.on('match:found', (m) => { matching = null; saveSession({ code: m.code, token: m.token }); history.replaceState(null, '', location.pathname); });
+    socket.on('match:found', (m) => {
+      matching = null; saveSession({ code: m.code, token: m.token }); history.replaceState(null, '', location.pathname);
+      toast(m.vsAi ? 'AI 상대와 매칭되었습니다.' : '상대를 찾았습니다!');
+    });
     socket.on('account:profile', (p) => { if (account) { account = Object.assign({}, account, p); render(); } });
     socket.on('room:kicked',() => leaveLocal('다른 창에서 같은 자리에 접속하여 이 창은 연결이 해제되었습니다.'));
     socket.on('room:state', (v) => {
       const prevRound = view && view.game ? view.game.round : 0;
       const prevCode = view && view.code;
+      if (v.serverNow) clockOffset = v.serverNow - Date.now();
       view = v;
       if (!v.game || v.game.round !== prevRound || v.code !== prevCode) { selected = []; if (!v.game || v.game.state !== 'GAME_OVER') showFinal = false; }
       if (v.game) {

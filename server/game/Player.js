@@ -22,7 +22,11 @@ class Player {
 
   /** Public info about this player — deliberately excludes token / socketId. */
   toPublic(seat, isHost) {
-    return { seat, nickname: this.nickname, connected: this.connected, ready: this.ready, rematch: this.rematch, isHost, isBot: !!this.isBot, left: !!this.left };
+    return {
+      seat, nickname: this.nickname, connected: this.connected, ready: this.ready, rematch: this.rematch, isHost, isBot: !!this.isBot, left: !!this.left,
+      aiLevel: this.isBot ? this.difficulty : undefined, // AI opponents are always labelled as AI (level is public: it is in the name)
+      tier: this.tier || undefined, // ranked: displayed tier key (an AI shows the tier of its virtual MMR)
+    };
   }
 }
 

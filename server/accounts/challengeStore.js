@@ -333,4 +333,4 @@ function summarizeStats({ rows, hofCount }, aiVersion, peek) {
   return { all, current, hofCount };
 }
 
-module.exports = { memory, pg, summarizeStats, INSTANCE, TTL_MS };
+module.exports = { memory, pg, summarizeStats, INSTANCE, SERVICE, TTL_MS };

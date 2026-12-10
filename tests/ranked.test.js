@@ -11,16 +11,25 @@ const Game = require('../server/game/Game');
 const Matchmaker = require('../server/game/Matchmaker');
 
 // ---------- pure rules ----------
-test('tiers: bronze → silver → gold → platinum → joker', () => {
-  assert.deepEqual(R.TIERS.map((t) => t.key), ['BRONZE', 'SILVER', 'GOLD', 'PLATINUM', 'JOKER']);
+test('tiers: bronze → silver → gold → platinum → diamond by MMR; Joker only by season rank', () => {
+  assert.deepEqual(R.TIERS.map((t) => t.key), ['BRONZE', 'SILVER', 'GOLD', 'PLATINUM', 'DIAMOND']);
   assert.equal(R.tierFor(0).key, 'BRONZE');
   assert.equal(R.tierFor(899).key, 'BRONZE');
   assert.equal(R.tierFor(900).key, 'SILVER');
   assert.equal(R.tierFor(R.RANKED.START_MMR).key, 'SILVER');
   assert.equal(R.tierFor(1100).key, 'GOLD');
   assert.equal(R.tierFor(1300).key, 'PLATINUM');
-  assert.equal(R.tierFor(1500).key, 'JOKER');
-  assert.equal(R.tierFor(9999).key, 'JOKER');
+  assert.equal(R.tierFor(1499).key, 'PLATINUM');
+  assert.equal(R.tierFor(1500).key, 'DIAMOND');
+  assert.equal(R.tierFor(9999).key, 'DIAMOND', 'MMR alone never gives the Joker tier');
+  // The milestone's examples (Joker size 5)
+  assert.equal(R.displayTier(1400, 1, 5).key, 'JOKER');
+  assert.equal(R.displayTier(1100, 5, 5).key, 'JOKER');
+  assert.equal(R.displayTier(1090, 6, 5).key, 'SILVER');
+  assert.equal(R.displayTier(1600, 6, 5).key, 'DIAMOND');
+  assert.equal(R.displayTier(1600, null, 5).key, 'DIAMOND', 'no rank (not placed) → MMR tier');
+  assert.equal(R.displayTier(1100, 7, 10).key, 'JOKER', 'size is a setting');
+  assert.equal(R.displayTier(1100, 1, 0).key, 'GOLD', 'size 0 = no Joker tier');
 });
 
 test('elo: equal players move by K/2, upsets move more, draws between equals move 0', () => {

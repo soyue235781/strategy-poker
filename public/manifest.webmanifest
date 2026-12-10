@@ -1,0 +1,16 @@
+{
+  "name": "Rivotal — 전략과 심리전의 무료 카드게임",
+  "short_name": "Rivotal",
+  "description": "제한된 카드, 중앙 카드 밴, 상대 패 추론의 2인 전략 카드게임",
+  "lang": "ko",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0f0d1e",
+  "theme_color": "#0f0d1e",
+  "icons": [
+    { "src": "/favicon-32.png", "sizes": "32x32", "type": "image/png" },
+    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

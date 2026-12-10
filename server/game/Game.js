@@ -4,6 +4,7 @@
  * Contains NO networking. All hidden information lives in private fields;
  * viewFor(seat) is the only thing that is ever sent to a client.
  */
+const crypto = require('crypto');
 const { RULES, STATES } = require('../../shared/constants');
 const { evaluateWithBan, compareResults } = require('../../shared/pokerEvaluator');
 const { dealGame, secureShuffle } = require('./Deck');
@@ -25,6 +26,10 @@ const BANS_OPEN = [S.CARD_SELECTION, S.WAITING_FOR_OPPONENT, S.REVEAL, S.ROUND_R
 class Game {
   constructor({ shuffle = secureShuffle } = {}) {
     const { hands, communityDeck } = dealGame(shuffle);
+    this.id = crypto.randomUUID(); // unique per game: results are recorded at most once per id
+    this.startedAt = Date.now();
+    this.timing = []; // per round: how long each seat took to ban / submit (statistics only)
+    this.tentative = [null, null]; // private: unconfirmed pick each seat told the server about
     this.hands = hands; // private: [seat0 cards, seat1 cards]
     this.communityDeck = communityDeck; // private: full 28-card order
     this.round = 0;
@@ -51,7 +56,50 @@ class Game {
     this.pending = [null, null];
     this.bans = [null, null];
     this.nextReady = [false, false];
+    this.tentative = [null, null];
+    this.timing.push({ round: this.round, banStart: Date.now(), ban: [null, null], submitStart: null, submit: [null, null], autoBan: [false, false], autoSubmit: [false, false] });
     this._transition(S.BAN_SELECTION);
+  }
+  get _t() { return this.timing[this.timing.length - 1]; }
+
+  /** Remember a seat's unconfirmed choice (validated), used only if its time runs out. */
+  setTentative(seat, { ban, cardIds } = {}) {
+    if (this.state === S.BAN_SELECTION && ban !== undefined) {
+      if (this.bans[seat]) return;
+      if (ban !== null && (typeof ban !== 'string' || !this.currentCommunity().some((c) => c.id === ban))) throw new GameError('BAD_BAN', 'Not a community card');
+      this.tentative[seat] = { round: this.round, ban };
+    } else if ((this.state === S.CARD_SELECTION || this.state === S.WAITING_FOR_OPPONENT) && cardIds !== undefined) {
+      if (this.pending[seat]) return;
+      if (!Array.isArray(cardIds) || cardIds.length > RULES.SUBMIT_COUNT || new Set(cardIds).size !== cardIds.length
+        || !cardIds.every((id) => typeof id === 'string' && this.hands[seat].some((c) => c.id === id))) throw new GameError('BAD_SUBMISSION', 'Invalid selection');
+      this.tentative[seat] = { round: this.round, cardIds: cardIds.slice() };
+    } else {
+      throw new GameError('BAD_PHASE', 'Nothing to select now');
+    }
+  }
+
+  /**
+   * Time ran out: confirm this seat's tentative ban, or a random community card. Uses only the
+   * seat's own information (no hidden cards of the opponent, no AI search).
+   */
+  autoBan(seat, rng = Math.random) {
+    const t = this.tentative[seat];
+    const comm = this.currentCommunity();
+    const id = t && t.round === this.round && t.ban ? t.ban : comm[Math.floor(rng() * comm.length)].id;
+    this._t.autoBan[seat] = true;
+    return this.ban(seat, id);
+  }
+
+  /** Time ran out: the validated tentative cards, completed with this seat's lowest normal cards. */
+  autoSubmit(seat) {
+    const t = this.tentative[seat];
+    const hand = this.hands[seat];
+    const ids = t && t.round === this.round && t.cardIds ? t.cardIds.filter((id) => hand.some((c) => c.id === id)) : [];
+    const rest = hand.filter((c) => !ids.includes(c.id))
+      .sort((a, b) => (a.type === 'normal' ? 0 : 1) - (b.type === 'normal' ? 0 : 1) || a.rank - b.rank || a.id.localeCompare(b.id));
+    while (ids.length < RULES.SUBMIT_COUNT) ids.push(rest.shift().id);
+    this._t.autoSubmit[seat] = true;
+    return this.submit(seat, ids);
   }
 
   /**
@@ -66,7 +114,10 @@ class Game {
       throw new GameError('BAD_BAN', 'Ban must be one of this round\'s community cards');
     }
     this.bans[seat] = cardId;
+    const t = this._t; const now = Date.now();
+    t.ban[seat] = now - t.banStart;
     if (this.bans[0] && this.bans[1]) {
+      t.submitStart = now;
       this._transition(S.CARD_SELECTION);
       return { open: true };
     }
@@ -90,6 +141,7 @@ class Game {
     const hand = this.hands[seat];
     if (!cardIds.every((id) => hand.some((c) => c.id === id))) throw new GameError('CARD_NOT_OWNED', 'Card not in your hand');
     this.pending[seat] = cardIds.slice();
+    this._t.submit[seat] = Date.now() - (this._t.submitStart || this._t.banStart);
     if (this.state === S.CARD_SELECTION) this._transition(S.WAITING_FOR_OPPONENT);
     if (this.pending[0] && this.pending[1]) {
       this._reveal();
@@ -143,13 +195,26 @@ class Game {
    * Ranked forfeit (leaving / staying disconnected too long). Ends the game at once with the
    * other seat as winner. This is the only way to reach GAME_OVER outside the normal round flow.
    */
-  forfeit(seat) {
-    if (this.isOver()) return;
+  forfeit(seat, reason = 'leave') {
+    if (this.isOver()) return false; // a second end event (e.g. timeout + disconnect) does nothing
     this.pending = [null, null];
     this.bans = [null, null];
-    this.forfeitBy = seat;
-    this.winner = 1 - seat;
+    this.forfeitBy = seat; // null = both sides (e.g. both ran out of time) → no winner
+    this.endReason = reason;
+    this.winner = seat === null ? null : 1 - seat;
     this.state = S.GAME_OVER;
+    return true;
+  }
+
+  /** Server / AI fault: the game ends without a result and is never recorded. */
+  voidGame(reason = 'server_error') {
+    if (this.isOver()) return false;
+    this.pending = [null, null];
+    this.voided = reason;
+    this.endReason = 'void';
+    this.winner = null;
+    this.state = S.GAME_OVER;
+    return true;
   }
 
   /** Seat-relative, secret-free snapshot for one player. */
@@ -201,7 +266,9 @@ class Game {
         ? {
             winner: this.winner === null ? 'draw' : this.winner === seat ? 'me' : 'opponent',
             roundsPlayed: this.history.length,
-            forfeit: this.forfeitBy === undefined ? null : this.forfeitBy === seat ? 'me' : 'opponent',
+            forfeit: this.forfeitBy === undefined ? null : this.forfeitBy === null ? 'both' : this.forfeitBy === seat ? 'me' : 'opponent',
+            reason: this.endReason || 'normal', // normal | leave | disconnect | timeout | void
+            void: !!this.voided,
             bestHands: { me: this.bestHands[seat], opponent: this.bestHands[opp] },
           }
         : null,
