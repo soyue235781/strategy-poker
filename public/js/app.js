@@ -343,7 +343,7 @@
       h('tr', null, h('th', { text: 'No.' }), h('th', { text: '닉네임' }), h('th', { text: '첫 격파' }), h('th', { text: '점수' }), h('th', { text: '도전' }), h('th', { text: '누적' }), h('th', { text: '최단' })),
       list.map((x) => {
         const t = window.SP.challenge && window.SP.challenge.titleFor(x.seq);
-        return h('tr', { class: x.isMe ? 'me' : '', title: `AI ${x.aiVersion}` },
+        return h('tr', { class: x.isMe ? 'me' : '' },
           h('td', { class: 'hof-seq' + (x.seq === 1 ? ' first' : ''), text: x.seq }),
           h('td', null, x.nickname, t && x.seq === 1 && h('span', { class: 'hof-title', text: ' ' + t.nameKo })),
           h('td', { text: fmtDate(x.firstAt) }),
@@ -355,7 +355,7 @@
   }
   function renderChallenge() {
     const ci = challengeInfo;
-    const cur = ci && ci.stats.current; const all = ci && ci.stats.all;
+    const cur = ci && ci.stats.all; // all-time totals across every Joker version (no per-version split)
     const me = ci && ci.me;
     const back = () => { challengeOpen = false; render(); };
     const unclaimed = me && !me.loggedIn && me.summary.unclaimedWins > 0;
@@ -372,7 +372,7 @@
           statTile('격파', cur.wins.toLocaleString(), 'win'), statTile('격파율', pct(cur.rate), 'rate'),
           statTile('명예의 전당', `${ci.stats.hofCount}명`, 'hof'))
         : h('p', { class: 'note', style: 'text-align:center', text: '불러오는 중…' }),
-      ci && h('p', { class: 'note', style: 'text-align:center', text: `현재 조커 버전 ${ci.aiVersion} 기준` + (cur.draws ? ` · 무승부 ${cur.draws}` : '') + ` · 전체 기간: 도전 ${all.attempts} · 격파 ${all.wins} · 격파율 ${pct(all.rate)}` }),
+      ci && cur.draws > 0 && h('p', { class: 'note', style: 'text-align:center', text: `무승부 ${cur.draws}` }),
       ci && !ci.persistent && h('p', { class: 'note', style: 'text-align:center', text: '※ 서버에 DB가 연결되지 않아 재시작 시 기록이 초기화됩니다.' }),
       me && h('div', { class: 'ch-me' },
         h('b', { text: me.loggedIn ? '내 기록' : '이 브라우저의 기록 (비로그인)' }),

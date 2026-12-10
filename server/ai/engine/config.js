@@ -16,7 +16,8 @@
  * budgetMs is a safety limit for the live server (the decision falls back to the best result so
  * far). The simulator runs with budgetMs = Infinity so results are reproducible from the seed.
  */
-// Bump when the AI's play changes (Joker Challenge statistics are kept per version).
+// Bump when the AI's play changes. Stored with every Joker Challenge record for analysis only;
+// the challenge screen shows all-time totals (not split by version).
 const AI_VERSION = 'engine-2026.12b'; // b: tie-break bans by damage, play for the round when the game is lost
 
 const DIFFICULTY = {
