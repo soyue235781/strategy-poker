@@ -69,6 +69,10 @@ git push -u origin main
 2. Runtime `Node`, Build `npm install --omit=dev`, Start `npm start`, Health Check `/healthz`, Plan `Free`.
 3. Render가 `PORT`를 주입하며 서버는 `0.0.0.0`에서 수신합니다. 별도 DB/유료 API 불필요.
 
+### RIVOTAL 신규 서비스 (기존 서비스와 병행)
+
+`render-rivotal.yaml`은 `render.yaml`과 같은 빌드·실행·무료 플랜 설정에 서비스 이름만 `rivotal`로 바꾼 파일입니다(예상 주소 https://rivotal.onrender.com). Render → **New → Blueprint** → 이 저장소 → **Blueprint Path**에 `render-rivotal.yaml`을 입력합니다. `DATABASE_URL`은 생성 중 입력란이 뜨면 기존 서비스와 같은 값을 넣습니다(계정·전적·랭크·명예의 전당 공유). Google Cloud Console의 OAuth 클라이언트 **승인된 JavaScript 원본**에 `https://rivotal.onrender.com`을 추가해야 로그인이 됩니다. 두 서비스가 같은 DB를 써도, 서버 재시작 시 정리하는 미완료 챌린지는 자기 서비스(`RENDER_SERVICE_ID`) 기록만 대상으로 합니다. 방·매칭 대기열은 서버마다 따로라 두 주소의 플레이어끼리는 매칭되지 않습니다.
+
 ## 빠른 대전 / Google 로그인 / 전적
 
 - **빠른 대전**: 메인 화면의 `빠른 대전`을 누르면 서버 대기열(메모리)에 들어가고, 두 명이 모이면 방이 자동으로 만들어져 바로 게임이 시작됩니다. 방 코드 방식도 그대로 쓸 수 있습니다.

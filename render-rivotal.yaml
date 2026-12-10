@@ -1,0 +1,18 @@
+# RIVOTAL — second Render web service from the same repository (render.yaml / strategy-poker stays as is).
+# Create it in Render: New → Blueprint → this repo → Blueprint Path: render-rivotal.yaml
+# Expected address: https://rivotal.onrender.com
+services:
+  - type: web
+    name: rivotal
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      # DATABASE_URL: set in the Render dashboard (same value as the strategy-poker service, so the
+      # existing accounts, stats, ranked and hall of fame are shared). Never commit it here.
+      - key: DATABASE_URL
+        sync: false

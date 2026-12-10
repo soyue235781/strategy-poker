@@ -31,7 +31,9 @@ const { CHALLENGE } = require('../../shared/challenge');
 
 const TTL_MS = CHALLENGE.REGISTER_TTL_DAYS * 86400000;
 const STALE_PENDING_MS = 10 * 60 * 1000; // another process's unfinished games become void after this
-const INSTANCE = crypto.randomBytes(6).toString('hex'); // this server process
+// Which deployment wrote a row: "<service>:<process>". Render sets RENDER_SERVICE_ID per service.
+const SERVICE = String(process.env.RENDER_SERVICE_ID || process.env.SP_SERVICE || 'local').replace(/:/g, '-');
+const INSTANCE = `${SERVICE}:${crypto.randomBytes(6).toString('hex')}`; // this server process
 const RESULTS = ['win', 'loss', 'draw', 'forfeit'];
 
 function emptyCounts() { return { attempts: 0, wins: 0, failures: 0, draws: 0, finished: 0, rate: null }; }
@@ -221,8 +223,11 @@ const pg = {
   async voidStaleChallenges() {
     await this.pool.query(
       `update sp_challenges set result = 'void', void_reason = 'server_restart', ended_at = now()
-       where result = 'pending' and coalesce(instance, '') <> $1 and started_at < now() - ($2 || ' milliseconds')::interval`,
-      [INSTANCE, String(STALE_PENDING_MS)]);
+       where result = 'pending' and coalesce(instance, '') <> $1 and started_at < now() - ($2 || ' milliseconds')::interval
+         and (split_part(coalesce(instance, ''), ':', 1) = $3 or position(':' in coalesce(instance, '')) = 0)`,
+      // Only this Render service's own leftovers (+ rows from before service tagging): two services
+      // sharing one DB (e.g. strategy-poker and rivotal) must not void each other's live games.
+      [INSTANCE, String(STALE_PENDING_MS), SERVICE]);
   },
   /** Recompute / create the hall-of-fame entry of a (locked) user inside a transaction. */
   async _refreshHof(q, userId) {
