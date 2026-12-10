@@ -340,17 +340,14 @@
   function hofTable(list) {
     if (!list.length) return h('p', { class: 'note', style: 'text-align:center', text: '아직 조커를 격파한 플레이어가 없습니다. 첫 번째 격파자가 되어 보세요!' });
     return h('table', { class: 'res hof-table' },
-      h('tr', null, h('th', { text: 'No.' }), h('th', { text: '닉네임' }), h('th', { text: '첫 격파' }), h('th', { text: '점수' }), h('th', { text: '도전' }), h('th', { text: '누적' }), h('th', { text: '최단' })),
+      // compact for phones: defeat number, nickname, first defeat date (the rest stays in the DB)
+      h('tr', null, h('th', { text: 'No.' }), h('th', { text: '닉네임' }), h('th', { text: '격파일' })),
       list.map((x) => {
         const t = window.SP.challenge && window.SP.challenge.titleFor(x.seq);
         return h('tr', { class: x.isMe ? 'me' : '' },
           h('td', { class: 'hof-seq' + (x.seq === 1 ? ' first' : ''), text: x.seq }),
-          h('td', null, x.nickname, t && x.seq === 1 && h('span', { class: 'hof-title', text: ' ' + t.nameKo })),
-          h('td', { text: fmtDate(x.firstAt) }),
-          h('td', { text: `${x.firstScore[0]}:${x.firstScore[1]}` }),
-          h('td', { text: `${x.attemptsToFirst}회` }),
-          h('td', { text: `${x.wins}승` }),
-          h('td', { text: `${x.bestRounds}R` }));
+          h('td', { class: 'hof-name' }, x.nickname, t && x.seq === 1 && h('span', { class: 'hof-title', text: ' ' + t.nameKo })),
+          h('td', { class: 'hof-date', text: fmtDate(x.firstAt) }));
       }));
   }
   function renderChallenge() {
@@ -389,7 +386,7 @@
       h('button', { class: 'ghost small', text: '상세 규칙', onclick: showChallengeRules }),
       h('div', { class: 'divider', text: '명예의 전당' }),
       ci ? hofTable(ci.hof) : null,
-      h('p', { class: 'note', text: '격파 번호는 서버가 실제 격파 시점에 부여하며 바뀌지 않습니다(등록되지 않은 격파로 번호가 비어 있을 수 있습니다). 「도전」은 첫 격파까지 서버에서 확인 가능한 유효 도전 횟수입니다.' }),
+      h('p', { class: 'note', text: '격파 번호는 서버가 실제 격파 시점에 부여하며 바뀌지 않습니다(등록되지 않은 격파로 번호가 비어 있을 수 있습니다).' }),
       h('button', { class: 'ghost', text: '메인 화면', onclick: back })));
   }
 

@@ -446,4 +446,5 @@ button.joker-btn.big { font-size: 20px; padding: 14px; }
 .claim-login { background: var(--ink); padding: 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; }
 .claim-label { color: var(--gold); letter-spacing: .06em; }
 @media (max-width: 560px) { .ch-stats { grid-template-columns: repeat(3, 1fr); } .hof-table { font-size: 12px; } }.ch-tagline { text-align: center; color: var(--gold2); font-size: 18px; letter-spacing: .04em; text-shadow: 2px 2px 0 #7a1f5c; }
-.ch-rules { text-align: left; }
+.ch-rules { text-align: left; }.hof-table td.hof-name { text-align: left; word-break: break-all; }
+.hof-table td.hof-date, .hof-table td.hof-seq { white-space: nowrap; width: 1%; }.hof-table { width: 100%; }
