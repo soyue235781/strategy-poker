@@ -713,7 +713,6 @@
       modeLabel && h('span', { class: 'mode-tag ' + v.mode, text: modeLabel }),
       h('span', { class: 'dot ' + (opp.connected ? 'on' : 'off') }),
       h('span', { class: 'who', text: `${opp.nickname}` }),
-      opp.isBot && h('span', { class: 'chip ai-chip', title: 'AI 상대입니다', text: 'AI' }),
       opp.tier && opp.tier !== 'UNRANKED' && tierBadge(tierOf(opp.tier), true),
       opp.left ? h('span', { class: 'chip gone', style: 'text-decoration:none', text: '상대가 나갔습니다' })
         : !opp.connected && h('span', { class: 'chip gone', style: 'text-decoration:none', text: v.mode === 'ranked' ? `접속 끊김 (${RK.RANKED.FORFEIT_GRACE_MS / 1000}초 안에 돌아오지 않으면 기권)` : '접속 끊김 (재접속 대기)' }),
@@ -928,8 +927,7 @@
           h('span', { class: 'delta ' + (v.ranked.delta > 0 ? 'up' : v.ranked.delta < 0 ? 'down' : ''), text: `${sign}${v.ranked.delta} MMR` }),
           h('span', { class: 'note', text: `${v.ranked.before} → ${v.ranked.after}` }),
           placing ? h('span', { class: 'tier-badge unranked small', text: '배치 중' }) : tierBadge(t1, true),
-          !placing && v.ranked.tierBefore && t0.key !== t1.key && h('b', { text: RK.ALL_TIERS.indexOf(t1) > RK.ALL_TIERS.indexOf(t0) ? '승급!' : '강등' }),
-          v.ranked.vsAi && h('span', { class: 'note', text: '(AI 상대)' }));
+          !placing && v.ranked.tierBefore && t0.key !== t1.key && h('b', { text: RK.ALL_TIERS.indexOf(t1) > RK.ALL_TIERS.indexOf(t0) ? '승급!' : '강등' }));
       } else rankLine = h('div', { class: 'rank-result note', text: account ? 'MMR 반영 중…' : '' });
     }
     const why = res.reason === 'timeout' ? '시간 초과 ' : res.reason === 'disconnect' ? '접속 종료 ' : '';
@@ -1036,7 +1034,7 @@
     socket.on('disconnect', () => conn.classList.remove('hidden'));
     socket.on('match:found', (m) => {
       matching = null; saveSession({ code: m.code, token: m.token }); history.replaceState(null, '', location.pathname);
-      toast(m.vsAi ? 'AI 상대와 매칭되었습니다.' : '상대를 찾았습니다!');
+      toast('상대를 찾았습니다!');
     });
     socket.on('account:profile', (p) => { if (account) { account = Object.assign({}, account, p); render(); } });
     socket.on('room:kicked',() => leaveLocal('다른 창에서 같은 자리에 접속하여 이 창은 연결이 해제되었습니다.'));
