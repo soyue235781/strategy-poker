@@ -17,7 +17,7 @@
  * far). The simulator runs with budgetMs = Infinity so results are reproducible from the seed.
  */
 // Bump when the AI's play changes (Joker Challenge statistics are kept per version).
-const AI_VERSION = 'engine-2026.12';
+const AI_VERSION = 'engine-2026.12b'; // b: tie-break bans by damage, play for the round when the game is lost
 
 const DIFFICULTY = {
   easy: { kind: 'easy', bestChance: 0.4, banSmartChance: 0.25 },

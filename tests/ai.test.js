@@ -190,3 +190,22 @@ test('live server: several Master/Joker games at once, server stays responsive, 
     await srv.close();
   }
 });
+
+test('joker ban: equal-value bans (game lost anyway) still ban the card that hurts the opponent most', () => {
+  // Reported game: AI 1 : player 3 in round 5/7. Community J♠ A♣ 4♦ 4♠; the Joker sees the
+  // player's A♥ A♦ 8♠ 8♦ 6♠ + Joker. Every ban had game value 0, and the ban was picked at random
+  // (even J♠ = full house for the player). Banning A♣ leaves trips only via the Joker.
+  const { decideBan } = require('../server/ai/engine/search');
+  const { DIFFICULTY } = require('../server/ai/engine/config');
+  const { SUITS } = require('../shared/constants');
+  const { JOKER, ALL_NORMAL_CODES, mulberry32 } = require('../server/ai/engine/core');
+  const R = { A: 14, J: 11, T: 10 };
+  const S = { s: 'S', h: 'H', d: 'D', c: 'C' };
+  const c = (x) => (R[x[0]] || Number(x[0])) * 4 + SUITS.indexOf(S[x[1]]);
+  const comm = ['Js', 'Ac', '4d', '4s'].map(c);
+  const myHand = ['2s', '2h', '7c', '9d', '3h', 'Tc'].map(c);
+  const seen = new Set([...myHand, ...comm]);
+  const k = { round: 5, totalRounds: 7, roundsAfter: 2, d: -2, scores: { me: 1, opponent: 3 }, myHand, comm, myBan: null, oppBan: null,
+    pool: ALL_NORMAL_CODES.filter((x) => !seen.has(x)), oppSpecials: [JOKER], oppNormals: 5, oppKnown: ['Ah', 'Ad', '8s', '8d', '6s'].map(c), history: [] };
+  for (let s = 1; s <= 10; s++) assert.equal(decideBan(k, DIFFICULTY.joker, 'adaptive', mulberry32(s), Infinity).ban, c('Ac'));
+});

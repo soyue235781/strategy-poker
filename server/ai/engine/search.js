@@ -222,7 +222,13 @@ function decideSubmit(k, cfg, style, rng, deadline) {
   // style / tie handling
   let chosen = cands[0];
   const band = W.tieBand || 0;
-  if (band) {
+  // Game judged lost whatever I play: do not throw the round at random — play for the round
+  // (highest chance to win it, then the strongest hand), the opponent may still slip.
+  const val = (c) => (c.rolls ? c.rollSum / c.rolls : c.U);
+  const hopeless = cfg.kind === 'full' && cands.every((c) => c.U < 0.005 && val(c) < 0.005);
+  if (hopeless) {
+    chosen = cands.reduce((a, b) => (b.win > a.win + 1e-9 || (Math.abs(b.win - a.win) <= 1e-9 && b.v > a.v) ? b : a));
+  } else if (band) {
     const near = cands.filter((c) => c.score >= cands[0].score - band);
     if (W.randomTie) chosen = softPick(near, 'score', W.temp || 0.03, rng);
     else chosen = near.reduce((a, b) => (b.fut > a.fut ? b : a)); // pragmatic: spend least
@@ -234,7 +240,7 @@ function decideSubmit(k, cfg, style, rng, deadline) {
   return {
     pair: [chosen.i, chosen.j],
     meta: {
-      diag: diagnose(k, cands, chosen, mustWin, timedOut),
+      diag: Object.assign(diagnose(k, cands, chosen, mustWin, timedOut), hopeless ? { hopeless: true } : {}),
       style: st.key,
       win: chosen.win,
       maxWin,
@@ -294,8 +300,26 @@ function decideBan(k, cfg, style, rng, deadline) {
   }).sort((a, b) => b.score - a.score);
   let chosen = scored[0];
   if (W.randomTie) chosen = softPick(scored.filter((s) => s.score >= scored[0].score - (W.tieBand || 0.05)), 'score', W.temp || 0.03, rng);
-  else if (cfg.temp) chosen = softPick(scored.filter((s) => s.score >= scored[0].score - (cfg.tempBand || 0.01)), 'score', cfg.temp, rng);
-  return { ban: comm[chosen.bi], meta: { style: st.key, smart, worlds: worlds.length } };
+  else {
+    // Bans whose game value is (near-)equal — typically when every ban leaves the game lost or
+    // won anyway — must not be picked at random: take the one that hurts the opponent most,
+    // i.e. lowest best hand it can still make, then lowest best hand WITHOUT Joker/Mirror
+    // (forces it to spend them). Previously a random pick could even hand it a full house.
+    const near = scored.filter((s) => s.score >= scored[0].score - (cfg.tempBand || 1e-9));
+    if (near.length > 1) {
+      for (const s of near) {
+        const oppComm = usable(comm, comm[s.bi]);
+        let cap = 0; let capN = 0;
+        for (const w of worlds) {
+          cap += pct(bestOf(w.oppHand, oppComm, ev));
+          capN += pct(bestOf(w.oppHand.filter((x) => !isSpecial(x)), oppComm, ev));
+        }
+        s.damage = [cap / worlds.length, capN / worlds.length];
+      }
+      chosen = near.reduce((a, b) => (b.damage[0] < a.damage[0] - 1e-12 || (Math.abs(b.damage[0] - a.damage[0]) <= 1e-12 && b.damage[1] < a.damage[1]) ? b : a));
+    }
+  }
+  return { ban: comm[chosen.bi], meta: { style: st.key, smart, worlds: worlds.length, banScores: scored.map((s) => ({ card: comm[s.bi], score: Math.round(s.score * 1000) / 1000 })) } };
 }
 
 module.exports = { decideSubmit, decideBan };
