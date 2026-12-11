@@ -618,7 +618,8 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
         limitKeys = [[identity, CHALLENGE.START_LIMIT], [`ip:${ipOf(socket)}`, CHALLENGE.START_IP_LIMIT]];
         if (!allowStart(limitKeys)) throw new GameError('CHALLENGE_LIMIT', 'Too many challenges, try again later');
       }
-      const room = manager.create({ mode: 'ai' });
+      // The Joker Challenge is a challenge, not practice: same ban / submit time limits as quick / ranked.
+      const room = manager.create({ mode: 'ai', turn: isChallenge ? cfg.turn : null });
       const player = room.addPlayer(nickname);
       room.addBot(difficulty);
       bind(socket, room, player);

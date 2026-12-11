@@ -311,3 +311,23 @@ test('timer: a direct choice resets the timeout streak; friend rooms are untimed
   await sleep(600);
   assert.equal(h.view.game.state, 'BAN_SELECTION', 'nothing happens by itself');
 });
+
+test('timer: the Joker Challenge is timed (3 timeouts = challenge forfeit); practice AI is not', async () => {
+  const srv = await start({ ...FAST, turn: { banMs: 300, submitMs: 300, resultMs: 300, maxTimeouts: 3 } });
+  const p = await mk(srv);
+  assert.ok((await p.emit('ai:start', { nickname: 'P', difficulty: 'hard' })).code);
+  await p.until((x) => x.view && x.view.game);
+  assert.equal(p.view.turn, null, 'practice AI has no time limit');
+  await sleep(500);
+  assert.equal(p.view.game.state, 'BAN_SELECTION');
+  const j = await mk(srv, 'jc');
+  assert.ok((await j.emit('ai:start', { nickname: 'J', difficulty: 'joker' })).code);
+  await j.until((x) => x.view && x.view.game && x.view.turn);
+  assert.equal(j.view.turn.phase, 'ban');
+  // never act: the AI plays, the player times out three times in a row
+  await j.until((x) => x.view.game.state === 'GAME_OVER', 8000);
+  assert.equal(j.view.game.result.forfeit, 'me');
+  assert.equal(j.view.game.result.reason, 'timeout');
+  await j.until((x) => x.view.challenge && x.view.challenge.result, 3000);
+  assert.equal(j.view.challenge.result.result, 'forfeit');
+});
