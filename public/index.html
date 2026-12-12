@@ -62,7 +62,7 @@
   <div id="fx" class="fx-layer" aria-hidden="true"></div>
 
   <!-- Game introduction (plain HTML: readable without running the game, e.g. by search engines) -->
-  <section class="seo-intro" id="about">
+  <section class="seo-intro" id="about" lang="ko" data-lang="ko">
     <h1>Rivotal(리보탈) — 전략과 심리전의 무료 카드게임</h1>
     <p>Rivotal은 제한된 카드 자원, 중앙 카드 밴, 상대 패 추론을 활용하는 무료 2인 전략 카드게임입니다. 설치나 가입 없이 브라우저에서 바로 플레이할 수 있습니다.</p>
     <h2>게임 방법</h2>
@@ -82,6 +82,18 @@
     </ul>
   </section>
 
+  <section class="seo-intro" id="about-en" lang="en" data-lang="en">
+    <h2>Rivotal — a free strategy card game of bluffing and reads</h2>
+    <p>Rivotal is a free 2-player strategy card game built on limited cards, center-card bans and reading your opponent's hand. Play right in your browser — no install, no sign-up.</p>
+    <ul>
+      <li>Each player gets 12 normal cards plus a Joker and a Mirror and plays up to 7 rounds.</li>
+      <li>Every round, ban 1 of 4 shared cards for your opponent, then secretly submit 2 private cards.</li>
+      <li>Your 3 unbanned shared cards + 2 submitted cards make a poker hand; the higher hand takes the round.</li>
+      <li>Modes: quick match, ranked (MMR, monthly seasons, Bronze to Diamond and the season top Joker tier), practice vs AI, the Joker Challenge with its Hall of Fame, and friend rooms.</li>
+    </ul>
+  </section>
+
+  <script src="/js/i18n.js"></script>
   <script src="/socket.io/socket.io.js"></script>
   <script src="/shared/constants.js"></script>
   <script src="/shared/cards.js"></script>

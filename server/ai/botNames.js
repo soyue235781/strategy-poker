@@ -8,17 +8,17 @@ const HANDLES = ['Lucky', 'Shadow', 'Nova', 'Ace', 'Blitz', 'Pixel', 'Ghost', 'R
 
 const pick = (arr, rng) => arr[Math.floor(rng() * arr.length)];
 
-/** A random nickname (≤ 12 chars), different from `avoid`. */
-function randomBotName(avoid = '', rng = Math.random) {
+/** A random nickname (≤ 12 chars), different from `avoid`. English UI → Latin handles only. */
+function randomBotName(avoid = '', rng = Math.random, lang = 'ko') {
   for (let i = 0; i < 10; i++) {
-    const r = rng();
+    const r = lang === 'en' ? 0.5 + rng() * 0.25 : rng();
     let name;
     if (r < 0.45) name = pick(FIRST, rng) + pick(SECOND, rng);
     else if (r < 0.75) name = pick(HANDLES, rng) + Math.floor(rng() * 1000);
     else name = pick(SECOND, rng) + Math.floor(10 + rng() * 90);
     if (name !== avoid) return name;
   }
-  return '익명' + Math.floor(100 + rng() * 900);
+  return (lang === 'en' ? 'Player' : '익명') + Math.floor(100 + rng() * 900);
 }
 
 module.exports = { randomBotName };

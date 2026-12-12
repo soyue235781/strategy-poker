@@ -381,7 +381,7 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
       const difficulty = e.mode === 'quick' ? pickQuickDifficulty(cfg) : e.ai.difficulty;
       const room = manager.create({ mode: e.mode, season: e.mode === 'ranked' ? e.season : null, turn: cfg.turn });
       const player = room.addPlayer(e.nickname);
-      const name = randomBotName(e.nickname); // matchmade AI gets a random player-like nickname
+      const name = randomBotName(e.nickname, Math.random, e.lang); // matchmade AI gets a random player-like nickname
       room.addBot(difficulty, e.mode === 'ranked' ? { virtualMmr: e.ai.mmr, tier: tierFor(e.ai.mmr).key, name } : { name });
       s.data.queued = false;
       bind(s, room, player);
@@ -584,7 +584,7 @@ function attach(io, manager, { store, verifyGoogle, forfeitGraceMs = RANKED.FORF
         return identity;
       };
       busy();
-      const entry = { socketId: socket.id, nickname, mode, userId: socket.data.userId || null };
+      const entry = { socketId: socket.id, nickname, mode, userId: socket.data.userId || null, lang: p.lang === 'en' ? 'en' : 'ko' };
       if (mode === 'quick') {
         entry.ai = cfg.quickAi.enabled ? { waitMs: cfg.quickAi.waitMs } : null;
       } else {

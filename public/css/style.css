@@ -464,3 +464,11 @@ h3.fold:hover { color: var(--gold2); }/* ---------- Rivotal: turn timer, AI labe
 .seo-intro h2 { font-size: 15px; color: var(--gold2); margin: 14px 0 4px; }
 .seo-intro p, .seo-intro ul { margin: 4px 0; }
 .seo-intro a { color: var(--accent); }body.in-game .seo-intro { display: none; }
+/* language: show the intro of the current language only */
+body.lang-ko .seo-intro[data-lang="en"], body.lang-en .seo-intro[data-lang="ko"] { display: none; }
+/* settings modal */
+.settings h3 { margin: 6px 0 0; font-size: 14px; color: var(--gold, #f7c548); }
+.vol-row { display: grid; grid-template-columns: 7.5em 1fr 3.2em; align-items: center; gap: 10px; }
+.vol-row .vol-val { text-align: right; font-variant-numeric: tabular-nums; }
+.vol-row input[type=range] { width: 100%; accent-color: #f7c548; height: 22px; cursor: pointer; }
+.lang-row { gap: 8px; flex-wrap: wrap; }
